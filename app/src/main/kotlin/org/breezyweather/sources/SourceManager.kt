@@ -116,6 +116,8 @@ import org.breezyweather.sources.openmeteo.OpenMeteoService
 import org.breezyweather.sources.openweather.OpenWeatherService
 import org.breezyweather.sources.pagasa.PagasaService
 // --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.personal.aqi.LiveAqiConfigSource
+import org.breezyweather.sources.personal.aqi.NasaGeosCfAqiService
 import org.breezyweather.sources.personal.googleweather.GoogleWeatherPersonalService
 import org.breezyweather.sources.personal.openmeteoensemble.OpenMeteoEnsembleService
 import org.breezyweather.sources.personal.panahon.PanahonAtmoService
@@ -214,6 +216,8 @@ class SourceManager @Inject constructor(
     wmoSevereWeatherService: WmoSevereWeatherService,
     // --- PERSONAL FORK HOOKUP ---
     googleWeatherPersonalService: GoogleWeatherPersonalService,
+    liveAqiConfigSource: LiveAqiConfigSource,
+    nasaGeosCfAqiService: NasaGeosCfAqiService,
     openMeteoEnsembleService: OpenMeteoEnsembleService,
     panahonAtmoService: PanahonAtmoService,
     // --- END PERSONAL FORK HOOKUP ---
@@ -251,6 +255,7 @@ class SourceManager @Inject constructor(
         wmoSevereWeatherService,
         // --- PERSONAL FORK HOOKUP ---
         googleWeatherPersonalService,
+        nasaGeosCfAqiService,
         openMeteoEnsembleService,
         // --- END PERSONAL FORK HOOKUP ---
     )
@@ -347,6 +352,9 @@ class SourceManager @Inject constructor(
                 }
         )
         addAll(broadcastSourceList)
+        // --- PERSONAL FORK HOOKUP ---
+        add(liveAqiConfigSource)
+        // --- END PERSONAL FORK HOOKUP ---
     }.toImmutableList()
 
     fun getSource(id: String): Source? = sourceList.firstOrNull { it.id == id }

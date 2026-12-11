@@ -44,4 +44,41 @@
     <!-- Common -->
     <string name="personal_source_not_configured" translatable="false">Not configured</string>
     <string name="personal_source_optional_empty" translatable="false">None</string>
+
+    <!-- Live AQI Stations Settings -->
+    <string name="personal_live_aqi_waqi_token" translatable="false">WAQI / AQICN Token (Optional)</string>
+    <string name="personal_live_aqi_openaq_key" translatable="false">OpenAQ v3 API Key (Optional)</string>
+    <string name="personal_live_aqi_iqair_key" translatable="false">IQAir AirVisual API Key (Optional)</string>
+    <string name="personal_live_aqi_radius" translatable="false">Nearby Station Search Radius</string>
+    <string-array name="personal_live_aqi_radius_values" translatable="false">
+        <item>25</item>
+        <item>50</item>
+        <item>100</item>
+    </string-array>
+    <string-array name="personal_live_aqi_radius_names" translatable="false">
+        <item>25 km (fallback 50 km)</item>
+        <item>50 km (fallback 100 km)</item>
+        <item>100 km</item>
+    </string-array>
+
+    <!-- Actual vs. Forecast AQI Comparison UI -->
+    <string name="personal_live_aqi_section_title" translatable="false">Actual vs. Forecast</string>
+    <string name="personal_live_aqi_forecast_label" translatable="false">Forecast</string>
+    <string name="personal_live_aqi_actual_label" translatable="false">Actual Live</string>
+    <string name="personal_live_aqi_refresh" translatable="false">Refresh live AQI</string>
+    <string name="personal_live_aqi_diff_higher" translatable="false">+%1$d AQI higher than forecast</string>
+    <string name="personal_live_aqi_diff_lower" translatable="false">%1$d AQI lower than forecast</string>
+    <string name="personal_live_aqi_diff_matches" translatable="false">Matches forecast</string>
+    <string name="personal_live_aqi_distance_km" translatable="false">%1$.1f km away</string>
+    <string name="personal_live_aqi_updated_just_now" translatable="false">Updated just now</string>
+    <string name="personal_live_aqi_updated_min_ago" translatable="false">Updated %1$d min ago</string>
+    <string name="personal_live_aqi_updated_hr_ago" translatable="false">Updated %1$d hr ago</string>
+    <string name="personal_live_aqi_updated_at" translatable="false">Updated %1$s</string>
+    <string name="personal_live_aqi_nearby_stations" translatable="false">Nearby live stations (%1$d)</string>
+    <string name="personal_live_aqi_loading" translatable="false">Checking nearby air quality stations…</string>
+    <string name="personal_live_aqi_empty" translatable="false">No live stations found within %1$d km. Add a free WAQI, OpenAQ, or IQAir key in Settings → Weather sources → Live AQI Stations.</string>
+    <string name="personal_live_aqi_error" translatable="false">Unable to fetch nearby live AQI right now.</string>
+    <string name="personal_live_aqi_us_aqi_tag" translatable="false">US AQI %1$d</string>
+    <string name="personal_live_aqi_pm25_tag" translatable="false">PM2.5 %1$.1f µg/m³</string>
+    <string name="personal_live_aqi_unavailable" translatable="false">Unavailable</string>
 </resources>

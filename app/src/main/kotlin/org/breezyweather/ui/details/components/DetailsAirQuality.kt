@@ -97,6 +97,10 @@ import org.breezyweather.domain.weather.model.getConcentration
 import org.breezyweather.domain.weather.model.getDescription
 import org.breezyweather.domain.weather.model.getIndex
 import org.breezyweather.domain.weather.model.getName
+// --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.domain.weather.model.isToday
+import org.breezyweather.personal.ui.aqi.LiveAqiComparisonSection
+// --- END PERSONAL FORK HOOKUP ---
 import org.breezyweather.ui.common.charts.compose.BreezyLineChart
 import org.breezyweather.ui.common.charts.compose.SpecificVerticalAxisItemPlacer
 import org.breezyweather.ui.common.charts.compose.TimeTopAxisItemPlacer
@@ -263,6 +267,12 @@ fun DetailsAirQuality(
                 )
             }
         }
+        // --- PERSONAL FORK HOOKUP ---
+        if (daily.isToday(location)) {
+            item { Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin))) }
+            item { LiveAqiComparisonSection(location, hourlyList, selectedAirQuality) }
+        }
+        // --- END PERSONAL FORK HOOKUP ---
         selectedPollutant?.let { pollutant ->
             item {
                 Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))

@@ -1,0 +1,199 @@
+package org.breezyweather.personal.aqi
+
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.doubles.shouldBeBetween
+import io.kotest.matchers.doubles.plusOrMinus
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
+import org.breezyweather.common.utils.ISO8601Utils
+import org.junit.jupiter.api.Test
+
+class LiveAqiParsingAndSelectionTest {
+
+    private val targetLat = 14.11
+    private val targetLon = 121.14
+
+    private fun readFixture(name: String): String {
+        return requireNotNull(javaClass.getResourceAsStream("/personal/fixtures/$name")) {
+            "Missing fixture: $name"
+        }.bufferedReader().use { it.readText() }
+    }
+
+    @Test
+    fun `computes accurate haversine distance and bounding box`() {
+        // Sto. Tomas (14.11, 121.14) to Calamba (~11.6 km)
+        val distance = AqiGeoAndScaleUtils.haversineKm(14.11, 121.14, 14.2117, 121.1653)
+        distance.shouldBeBetween(10.0, 13.5, 0.01)
+
+        val bbox = AqiGeoAndScaleUtils.boundingBox(14.11, 121.14, 50.0)
+        (bbox.maxLat > 14.5 && bbox.minLat < 13.7) shouldBe true
+        (bbox.maxLon > 121.5 && bbox.minLon < 120.7) shouldBe true
+    }
+
+    @Test
+    fun `parses Sensor Community outdoor sensors and ignores indoor sensors`() {
+        val readings = LiveAqiProviderParsers.parseSensorCommunity(
+            jsonBody = readFixture("live_aqi_sensor_community.json"),
+            targetLat = targetLat,
+            targetLon = targetLon
+        )
+
+        readings shouldHaveSize 1
+        val station = readings.single()
+        station.provider shouldBe LiveAqiProvider.SENSOR_COMMUNITY
+        station.stationId shouldBe "54321"
+        station.pm25UgM3.shouldNotBeNull() shouldBe (12.0 plusOrMinus 0.05)
+        station.pm10UgM3.shouldNotBeNull() shouldBe (25.0 plusOrMinus 0.05)
+        station.observedAtEpochMs shouldBe ISO8601Utils.parse("2026-12-11T14:25:00Z").time
+        (station.breezyAqi > 0) shouldBe true
+    }
+
+    @Test
+    fun `parses WAQI feed and bounds responses and ignores offline dash stations`() {
+        val feed = LiveAqiProviderParsers.parseWaqiFeed(
+            jsonBody = readFixture("live_aqi_waqi_feed.json"),
+            targetLat = targetLat,
+            targetLon = targetLon
+        ).shouldNotBeNull()
+        feed.provider shouldBe LiveAqiProvider.WAQI
+        feed.stationName shouldBe "Calamba, Laguna, Philippines"
+        feed.usEpaAqi shouldBe 58
+        // US EPA PM2.5 AQI 58 inverts to ~15.4 ug/m3
+        feed.pm25UgM3.shouldNotBeNull() shouldBe (15.4 plusOrMinus 0.5)
+        feed.distanceKm.shouldBeBetween(10.0, 14.0, 0.01)
+
+        val bounds = LiveAqiProviderParsers.parseWaqiBounds(
+            jsonBody = readFixture("live_aqi_waqi_bounds.json"),
+            targetLat = targetLat,
+            targetLon = targetLon
+        )
+        bounds shouldHaveSize 1
+        bounds.single().stationName shouldBe "Santa Rosa, Laguna"
+        bounds.single().usEpaAqi shouldBe 46
+    }
+
+    @Test
+    fun `parses OpenAQ v3 locations and latest measurements with unit conversions`() {
+        val locations = LiveAqiProviderParsers.parseOpenAqLocations(
+            jsonBody = readFixture("live_aqi_openaq_locations.json"),
+            targetLat = targetLat,
+            targetLon = targetLon
+        )
+        locations shouldHaveSize 1
+        val meta = locations.single()
+        meta.name shouldBe "Makati AirGradient Node"
+
+        val reading = LiveAqiProviderParsers.parseOpenAqLatest(
+            locationMeta = meta,
+            jsonBody = readFixture("live_aqi_openaq_latest.json")
+        ).shouldNotBeNull()
+
+        reading.provider shouldBe LiveAqiProvider.OPENAQ
+        reading.pm25UgM3.shouldNotBeNull() shouldBe (19.4 plusOrMinus 0.05)
+        // O3 40 ppb -> 40 * (48.0 / 24.45) = 78.53 ug/m3
+        reading.o3UgM3.shouldNotBeNull() shouldBe (78.53 plusOrMinus 0.5)
+        // CO 1.5 ppm -> 1.5 * (28.01 / 24.45) = 1.72 mg/m3
+        reading.coMgM3.shouldNotBeNull() shouldBe (1.72 plusOrMinus 0.05)
+        (reading.distanceKm in 45.0..60.0) shouldBe true
+    }
+
+    @Test
+    fun `parses IQAir nearest city with GeoJSON lon-lat coordinate order`() {
+        val reading = LiveAqiProviderParsers.parseIqAirNearestCity(
+            jsonBody = readFixture("live_aqi_iqair_nearest.json"),
+            targetLat = targetLat,
+            targetLon = targetLon
+        ).shouldNotBeNull()
+
+        reading.provider shouldBe LiveAqiProvider.IQAIR
+        reading.stationName shouldBe "Lipa, Calabarzon"
+        reading.latitude shouldBe (13.9411 plusOrMinus 0.0001)
+        reading.longitude shouldBe (121.1631 plusOrMinus 0.0001)
+        reading.usEpaAqi shouldBe 64
+        reading.dominantPollutant shouldBe "PM2.5"
+        // Lipa is ~19 km south of Sto. Tomas
+        reading.distanceKm.shouldBeBetween(17.0, 21.0, 0.01)
+    }
+
+    @Test
+    fun `selectNearestStations prefers 50 km radius, falls back to 100 km, deduplicates, and filters stale`() {
+        val nowMs = ISO8601Utils.parse("2026-12-11T15:00:00Z").time
+        val candidates = listOf(
+            LiveAqiStationReading(
+                provider = LiveAqiProvider.WAQI,
+                stationId = "calamba",
+                stationName = "Calamba Old",
+                latitude = 14.21,
+                longitude = 121.16,
+                distanceKm = 12.0,
+                observedAtEpochMs = nowMs - 2L * 3600_000L,
+                breezyAqi = 30
+            ),
+            LiveAqiStationReading(
+                provider = LiveAqiProvider.WAQI,
+                stationId = "calamba",
+                stationName = "Calamba Fresh",
+                latitude = 14.21,
+                longitude = 121.16,
+                distanceKm = 12.0,
+                observedAtEpochMs = nowMs - 10L * 60_000L,
+                breezyAqi = 34
+            ),
+            LiveAqiStationReading(
+                provider = LiveAqiProvider.OPENAQ,
+                stationId = "manila",
+                stationName = "Manila 65km",
+                latitude = 14.6,
+                longitude = 121.0,
+                distanceKm = 65.0,
+                observedAtEpochMs = nowMs - 15L * 60_000L,
+                breezyAqi = 45
+            ),
+            LiveAqiStationReading(
+                provider = LiveAqiProvider.SENSOR_COMMUNITY,
+                stationId = "stale",
+                stationName = "Stale Sensor",
+                latitude = 14.12,
+                longitude = 121.14,
+                distanceKm = 2.0,
+                observedAtEpochMs = nowMs - 30L * 3600_000L, // > 24h stale
+                breezyAqi = 20
+            )
+        )
+
+        val (primaryRadius, primaryStations) = AqiGeoAndScaleUtils.selectNearestStations(
+            candidates = candidates,
+            primaryRadiusKm = 50,
+            fallbackRadiusKm = 100,
+            nowEpochMs = nowMs
+        )
+        primaryRadius shouldBe 50
+        primaryStations shouldHaveSize 1
+        primaryStations.single().stationName shouldBe "Calamba Fresh"
+
+        // When no stations exist <= 50 km, fall back to 100 km and ignore > 100 km
+        val outerOnly = listOf(
+            candidates[2], // 65 km
+            candidates[2].copy(stationId = "far", stationName = "Too Far 120km", distanceKm = 120.0)
+        )
+        val (fallbackRadius, fallbackStations) = AqiGeoAndScaleUtils.selectNearestStations(
+            candidates = outerOnly,
+            primaryRadiusKm = 50,
+            fallbackRadiusKm = 100,
+            nowEpochMs = nowMs
+        )
+        fallbackRadius shouldBe 100
+        fallbackStations shouldHaveSize 1
+        fallbackStations.single().stationName shouldBe "Manila 65km"
+
+        // All beyond 100 km -> empty
+        val (_, emptyStations) = AqiGeoAndScaleUtils.selectNearestStations(
+            candidates = listOf(outerOnly[1]),
+            primaryRadiusKm = 50,
+            fallbackRadiusKm = 100,
+            nowEpochMs = nowMs
+        )
+        emptyStations.shouldBeEmpty()
+    }
+}

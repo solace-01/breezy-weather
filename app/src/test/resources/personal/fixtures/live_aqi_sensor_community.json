@@ -1,0 +1,46 @@
+[
+  {
+    "id": 99001,
+    "timestamp": "2026-12-11 14:20:00",
+    "location": {
+      "id": 54321,
+      "latitude": "14.1500",
+      "longitude": "121.1500",
+      "country": "PH",
+      "indoor": 0
+    },
+    "sensordatavalues": [
+      { "value_type": "P1", "value": "24.0" },
+      { "value_type": "P2", "value": "11.0" }
+    ]
+  },
+  {
+    "id": 99002,
+    "timestamp": "2026-12-11 14:25:00",
+    "location": {
+      "id": 54321,
+      "latitude": "14.1500",
+      "longitude": "121.1500",
+      "country": "PH",
+      "indoor": 0
+    },
+    "sensordatavalues": [
+      { "value_type": "P1", "value": "26.0" },
+      { "value_type": "P2", "value": "13.0" }
+    ]
+  },
+  {
+    "id": 99003,
+    "timestamp": "2026-12-11 14:25:00",
+    "location": {
+      "id": 54399,
+      "latitude": "14.1200",
+      "longitude": "121.1300",
+      "country": "PH",
+      "indoor": 1
+    },
+    "sensordatavalues": [
+      { "value_type": "P2", "value": "55.0" }
+    ]
+  }
+]

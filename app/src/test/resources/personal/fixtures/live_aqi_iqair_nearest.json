@@ -1,0 +1,19 @@
+{
+  "status": "success",
+  "data": {
+    "city": "Lipa",
+    "state": "Calabarzon",
+    "country": "Philippines",
+    "location": {
+      "type": "Point",
+      "coordinates": [121.1631, 13.9411]
+    },
+    "current": {
+      "pollution": {
+        "ts": "2026-12-11T14:00:00.000Z",
+        "aqius": 64,
+        "mainus": "p2"
+      }
+    }
+  }
+}

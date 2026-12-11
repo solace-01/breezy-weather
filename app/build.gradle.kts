@@ -354,6 +354,21 @@ configure<ApplicationExtension> {
             "PANAHON_ATMO_PROXY_KEY",
             "\"${localProperties.getProperty("breezy.personal.panahon.proxyKey") ?: ""}\""
         )
+        it.buildConfigField(
+            "String",
+            "WAQI_PERSONAL_TOKEN",
+            "\"${localProperties.getProperty("breezy.personal.waqi.token") ?: ""}\""
+        )
+        it.buildConfigField(
+            "String",
+            "OPENAQ_PERSONAL_KEY",
+            "\"${localProperties.getProperty("breezy.personal.openaq.key") ?: ""}\""
+        )
+        it.buildConfigField(
+            "String",
+            "IQAIR_PERSONAL_KEY",
+            "\"${localProperties.getProperty("breezy.personal.iqair.key") ?: ""}\""
+        )
         // --- END PERSONAL FORK HOOKUP ---
     }
 

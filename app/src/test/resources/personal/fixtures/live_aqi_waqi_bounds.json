@@ -1,0 +1,25 @@
+{
+  "status": "ok",
+  "data": [
+    {
+      "uid": 14821,
+      "aqi": "46",
+      "lat": 14.3122,
+      "lon": 121.1114,
+      "station": {
+        "name": "Santa Rosa, Laguna",
+        "time": "2026-12-11T14:15:00+08:00"
+      }
+    },
+    {
+      "uid": 14822,
+      "aqi": "-",
+      "lat": 14.2800,
+      "lon": 121.0500,
+      "station": {
+        "name": "Offline Station",
+        "time": "2026-12-11T14:15:00+08:00"
+      }
+    }
+  ]
+}

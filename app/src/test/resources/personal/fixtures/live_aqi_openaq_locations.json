@@ -1,0 +1,18 @@
+{
+  "results": [
+    {
+      "id": 2178001,
+      "name": "Makati AirGradient Node",
+      "locality": "Makati",
+      "coordinates": {
+        "latitude": 14.5547,
+        "longitude": 121.0244
+      },
+      "sensors": [
+        { "id": 7001, "parameter": { "name": "pm25", "units": "µg/m³" } },
+        { "id": 7002, "parameter": { "name": "o3", "units": "ppb" } },
+        { "id": 7003, "parameter": { "name": "co", "units": "ppm" } }
+      ]
+    }
+  ]
+}
