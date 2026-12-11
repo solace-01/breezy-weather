@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- PAGASA PANaHON (Atmo AI) -->
+    <string name="personal_panahon_proxy_url" translatable="false">Proxy Base URL</string>
+    <string name="personal_panahon_proxy_url_placeholder" translatable="false">https://your-worker.workers.dev/</string>
+    <string name="personal_panahon_proxy_url_invalid" translatable="false">Must be a valid https:// URL</string>
+    <string name="personal_panahon_proxy_key" translatable="false">Proxy Access Key (Optional)</string>
+    <string name="personal_panahon_model" translatable="false">PANaHON Model</string>
+    <string-array name="personal_panahon_model_values" translatable="false">
+        <item>atmo</item>
+        <item>ecmwf</item>
+    </string-array>
+    <string-array name="personal_panahon_model_names" translatable="false">
+        <item>ATMO AI (2 km)</item>
+        <item>PAGASA ECMWF</item>
+    </string-array>
+
+    <!-- Google Weather (WeatherNext / MetNet) -->
+    <string name="personal_google_weather_api_key" translatable="false">Google Maps Weather API Key</string>
+
+    <!-- Open-Meteo Ensemble -->
+    <string name="personal_openmeteo_ensemble_model" translatable="false">Ensemble Model</string>
+    <string-array name="personal_openmeteo_ensemble_model_values" translatable="false">
+        <item>ecmwf_ifs025</item>
+        <item>gfs_seamless</item>
+        <item>icon_seamless</item>
+    </string-array>
+    <string-array name="personal_openmeteo_ensemble_model_names" translatable="false">
+        <item>ECMWF IFS ENS (51 members)</item>
+        <item>NOAA GFS ENS (31 members)</item>
+        <item>DWD ICON ENS (40 members)</item>
+    </string-array>
+
+    <string name="personal_openmeteo_ensemble_stat" translatable="false">Headline Forecast Statistic</string>
+    <string-array name="personal_openmeteo_ensemble_stat_values" translatable="false">
+        <item>mean</item>
+        <item>p50</item>
+    </string-array>
+    <string-array name="personal_openmeteo_ensemble_stat_names" translatable="false">
+        <item>Ensemble Mean</item>
+        <item>Ensemble Median (P50)</item>
+    </string-array>
+
+    <!-- Common -->
+    <string name="personal_source_not_configured" translatable="false">Not configured</string>
+    <string name="personal_source_optional_empty" translatable="false">None</string>
+</resources>

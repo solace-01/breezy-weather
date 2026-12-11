@@ -1,0 +1,123 @@
+{
+  "forecastHours": [
+    {
+      "interval": {
+        "startTime": "2026-12-11T06:00:00Z",
+        "endTime": "2026-12-11T07:00:00Z"
+      },
+      "isDaytime": true,
+      "weatherCondition": {
+        "description": {
+          "text": "Scattered showers",
+          "languageCode": "en"
+        },
+        "type": "SCATTERED_SHOWERS"
+      },
+      "temperature": {
+        "degrees": 29.8,
+        "unit": "CELSIUS"
+      },
+      "feelsLikeTemperature": {
+        "degrees": 33.5,
+        "unit": "CELSIUS"
+      },
+      "dewPoint": {
+        "degrees": 23.4,
+        "unit": "CELSIUS"
+      },
+      "relativeHumidity": 68.0,
+      "uvIndex": 6.0,
+      "precipitation": {
+        "probability": {
+          "percent": 45.0,
+          "type": "RAIN"
+        },
+        "qpf": {
+          "quantity": 1.4,
+          "unit": "MILLIMETERS"
+        }
+      },
+      "thunderstormProbability": 15.0,
+      "airPressure": {
+        "meanSeaLevelMillibars": 1011.8
+      },
+      "wind": {
+        "direction": {
+          "degrees": 80.0
+        },
+        "speed": {
+          "value": 14.4,
+          "unit": "KILOMETERS_PER_HOUR"
+        },
+        "gust": {
+          "value": 25.2,
+          "unit": "KILOMETERS_PER_HOUR"
+        }
+      },
+      "visibility": {
+        "distance": 12.0,
+        "unit": "KILOMETERS"
+      },
+      "cloudCover": 60.0
+    },
+    {
+      "interval": {
+        "startTime": "2026-12-11T07:00:00Z",
+        "endTime": "2026-12-11T08:00:00Z"
+      },
+      "isDaytime": true,
+      "weatherCondition": {
+        "description": {
+          "text": "Thunderstorm",
+          "languageCode": "en"
+        },
+        "type": "THUNDERSTORM"
+      },
+      "temperature": {
+        "degrees": 27.6,
+        "unit": "CELSIUS"
+      },
+      "feelsLikeTemperature": {
+        "degrees": 31.0,
+        "unit": "CELSIUS"
+      },
+      "dewPoint": {
+        "degrees": 23.9,
+        "unit": "CELSIUS"
+      },
+      "relativeHumidity": 80.0,
+      "uvIndex": 3.0,
+      "precipitation": {
+        "probability": {
+          "percent": 75.0,
+          "type": "RAIN"
+        },
+        "qpf": {
+          "quantity": 6.5,
+          "unit": "MILLIMETERS"
+        }
+      },
+      "thunderstormProbability": 70.0,
+      "airPressure": {
+        "meanSeaLevelMillibars": 1010.9
+      },
+      "wind": {
+        "direction": {
+          "degrees": 95.0
+        },
+        "speed": {
+          "value": 21.6,
+          "unit": "KILOMETERS_PER_HOUR"
+        }
+      },
+      "visibility": {
+        "distance": 8.0,
+        "unit": "KILOMETERS"
+      },
+      "cloudCover": 85.0
+    }
+  ],
+  "timeZone": {
+    "id": "Asia/Manila"
+  }
+}

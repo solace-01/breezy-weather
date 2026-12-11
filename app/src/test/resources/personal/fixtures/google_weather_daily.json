@@ -1,0 +1,91 @@
+{
+  "forecastDays": [
+    {
+      "displayDate": {
+        "year": 2026,
+        "month": 12,
+        "day": 11
+      },
+      "daytimeForecast": {
+        "weatherCondition": {
+          "description": {
+            "text": "Scattered showers",
+            "languageCode": "en"
+          },
+          "type": "SCATTERED_SHOWERS"
+        },
+        "relativeHumidity": 66.0,
+        "uvIndex": 8.0,
+        "precipitation": {
+          "probability": {
+            "percent": 50.0,
+            "type": "RAIN"
+          },
+          "qpf": {
+            "quantity": 4.2,
+            "unit": "MILLIMETERS"
+          }
+        },
+        "wind": {
+          "direction": {
+            "degrees": 75.0
+          },
+          "speed": {
+            "value": 18.0,
+            "unit": "KILOMETERS_PER_HOUR"
+          }
+        },
+        "cloudCover": 55.0
+      },
+      "nighttimeForecast": {
+        "weatherCondition": {
+          "description": {
+            "text": "Partly cloudy",
+            "languageCode": "en"
+          },
+          "type": "PARTLY_CLOUDY"
+        },
+        "relativeHumidity": 84.0,
+        "precipitation": {
+          "probability": {
+            "percent": 20.0,
+            "type": "RAIN"
+          },
+          "qpf": {
+            "quantity": 0.2,
+            "unit": "MILLIMETERS"
+          }
+        },
+        "wind": {
+          "direction": {
+            "degrees": 55.0
+          },
+          "speed": {
+            "value": 10.8,
+            "unit": "KILOMETERS_PER_HOUR"
+          }
+        },
+        "cloudCover": 35.0
+      },
+      "maxTemperature": {
+        "degrees": 31.5,
+        "unit": "CELSIUS"
+      },
+      "minTemperature": {
+        "degrees": 23.4,
+        "unit": "CELSIUS"
+      },
+      "maxFeelsLikeTemperature": {
+        "degrees": 35.2,
+        "unit": "CELSIUS"
+      },
+      "minFeelsLikeTemperature": {
+        "degrees": 25.0,
+        "unit": "CELSIUS"
+      }
+    }
+  ],
+  "timeZone": {
+    "id": "Asia/Manila"
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "currentTime": "2026-12-11T06:00:00Z",
+  "timeZone": {
+    "id": "Asia/Manila"
+  },
+  "isDaytime": true,
+  "weatherCondition": {
+    "iconBaseUri": "https://maps.gstatic.com/weather/v1/partly_cloudy",
+    "description": {
+      "text": "Partly cloudy",
+      "languageCode": "en"
+    },
+    "type": "PARTLY_CLOUDY"
+  },
+  "temperature": {
+    "degrees": 30.4,
+    "unit": "CELSIUS"
+  },
+  "feelsLikeTemperature": {
+    "degrees": 34.1,
+    "unit": "CELSIUS"
+  },
+  "dewPoint": {
+    "degrees": 23.2,
+    "unit": "CELSIUS"
+  },
+  "relativeHumidity": 65.0,
+  "uvIndex": 7.0,
+  "precipitation": {
+    "probability": {
+      "percent": 20.0,
+      "type": "RAIN"
+    },
+    "qpf": {
+      "quantity": 0.0,
+      "unit": "MILLIMETERS"
+    }
+  },
+  "airPressure": {
+    "meanSeaLevelMillibars": 1012.4
+  },
+  "wind": {
+    "direction": {
+      "degrees": 75.0,
+      "cardinal": "EAST_NORTHEAST"
+    },
+    "speed": {
+      "value": 18.0,
+      "unit": "KILOMETERS_PER_HOUR"
+    },
+    "gust": {
+      "value": 28.8,
+      "unit": "KILOMETERS_PER_HOUR"
+    }
+  },
+  "visibility": {
+    "distance": 16.0,
+    "unit": "KILOMETERS"
+  },
+  "cloudCover": 42.0
+}

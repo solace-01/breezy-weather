@@ -1,0 +1,69 @@
+{
+  "success": true,
+  "model": "atmo",
+  "init": "2026-12-11T00:00:00Z",
+  "lat": 14.11,
+  "lon": 121.14,
+  "hourly": [
+    {
+      "timeIso": "2026-12-11T00:00:00Z",
+      "tempC": 26.5,
+      "dewPointC": 22.1,
+      "rhPct": 77.0,
+      "rainMm": 0.0,
+      "rainProbPct": 10.0,
+      "windSpeedMs": 3.2,
+      "windDirDeg": 65.0,
+      "icon": "partly_cloudy",
+      "conditionText": "Partly cloudy"
+    },
+    {
+      "timeIso": "2026-12-11T06:00:00Z",
+      "tempC": 31.2,
+      "dewPointC": 23.0,
+      "rhPct": 62.0,
+      "rainMm": 1.8,
+      "rainProbPct": 55.0,
+      "windSpeedMs": 4.5,
+      "windDirDeg": 70.0,
+      "icon": "light_rain_showers",
+      "conditionText": "Light rain showers"
+    },
+    {
+      "timeIso": "2026-12-11T12:00:00Z",
+      "tempC": 25.0,
+      "dewPointC": 22.8,
+      "rhPct": 88.0,
+      "rainMm": 4.2,
+      "rainProbPct": 80.0,
+      "windSpeedMs": 5.1,
+      "windDirDeg": 85.0,
+      "icon": "thunderstorm",
+      "conditionText": "Scattered thunderstorms"
+    },
+    {
+      "timeIso": "2026-12-11T18:00:00Z",
+      "tempC": 23.8,
+      "dewPointC": 22.0,
+      "rhPct": 90.0,
+      "rainMm": 0.4,
+      "rainProbPct": 30.0,
+      "windSpeedMs": 2.4,
+      "windDirDeg": 50.0,
+      "icon": "cloudy",
+      "conditionText": "Cloudy"
+    },
+    {
+      "timeIso": "2026-12-12T00:00:00Z",
+      "tempC": 27.0,
+      "dewPointC": 21.5,
+      "rhPct": 72.0,
+      "rainMm": 0.0,
+      "rainProbPct": 15.0,
+      "windSpeedMs": 3.8,
+      "windDirDeg": 60.0,
+      "icon": "clear",
+      "conditionText": "Clear sky"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "latitude": 14.0,
+  "longitude": 121.25,
+  "utc_offset_seconds": 0,
+  "timezone": "GMT",
+  "hourly": {
+    "time": ["2026-12-11T00:00", "2026-12-11T06:00"],
+    "temperature_2m_ecmwf_ifs025_ensemble": [25.0, 30.0],
+    "temperature_2m_member01_ecmwf_ifs025_ensemble": [26.0, 31.0],
+    "temperature_2m_member02_ecmwf_ifs025_ensemble": [27.0, 32.0],
+    "precipitation_ecmwf_ifs025_ensemble": [0.0, 1.0],
+    "precipitation_member01_ecmwf_ifs025_ensemble": [0.0, 2.0],
+    "precipitation_member02_ecmwf_ifs025_ensemble": [0.2, 3.0],
+    "wind_speed_10m_ecmwf_ifs025_ensemble": [3.0, 4.0],
+    "wind_speed_10m_member01_ecmwf_ifs025_ensemble": [4.0, 5.0]
+  }
+}

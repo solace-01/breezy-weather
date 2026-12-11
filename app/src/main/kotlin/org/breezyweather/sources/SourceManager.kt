@@ -115,6 +115,11 @@ import org.breezyweather.sources.nws.NwsService
 import org.breezyweather.sources.openmeteo.OpenMeteoService
 import org.breezyweather.sources.openweather.OpenWeatherService
 import org.breezyweather.sources.pagasa.PagasaService
+// --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.sources.personal.googleweather.GoogleWeatherPersonalService
+import org.breezyweather.sources.personal.openmeteoensemble.OpenMeteoEnsembleService
+import org.breezyweather.sources.personal.panahon.PanahonAtmoService
+// --- END PERSONAL FORK HOOKUP ---
 import org.breezyweather.sources.pirateweather.PirateWeatherService
 import org.breezyweather.sources.polleninfo.PollenInfoService
 import org.breezyweather.sources.recosante.RecosanteService
@@ -207,6 +212,11 @@ class SourceManager @Inject constructor(
     ssmsService: SsmsService,
     vedurIsService: VedurIsService,
     wmoSevereWeatherService: WmoSevereWeatherService,
+    // --- PERSONAL FORK HOOKUP ---
+    googleWeatherPersonalService: GoogleWeatherPersonalService,
+    openMeteoEnsembleService: OpenMeteoEnsembleService,
+    panahonAtmoService: PanahonAtmoService,
+    // --- END PERSONAL FORK HOOKUP ---
 ) {
     // Location sources
     private val locationSourceList = persistentListOf(
@@ -238,7 +248,11 @@ class SourceManager @Inject constructor(
         nceiService,
         openWeatherService,
         pirateWeatherService,
-        wmoSevereWeatherService
+        wmoSevereWeatherService,
+        // --- PERSONAL FORK HOOKUP ---
+        googleWeatherPersonalService,
+        openMeteoEnsembleService,
+        // --- END PERSONAL FORK HOOKUP ---
     )
 
     // Region-specific or national weather sources
@@ -302,7 +316,10 @@ class SourceManager @Inject constructor(
         smgService,
         smhiService,
         ssmsService,
-        vedurIsService
+        vedurIsService,
+        // --- PERSONAL FORK HOOKUP ---
+        panahonAtmoService,
+        // --- END PERSONAL FORK HOOKUP ---
     )
 
     // Broadcast sources

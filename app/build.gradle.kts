@@ -24,6 +24,7 @@ configure<ApplicationExtension> {
 
     defaultConfig {
         applicationId = "org.breezyweather"
+        applicationIdSuffix = ".solace"
         versionCode = 60203
         versionName = "6.2.3"
 
@@ -337,6 +338,23 @@ configure<ApplicationExtension> {
             "INFOPLAZA_KEY",
             "\"${localProperties.getProperty("breezy.infoplaza.key") ?: ""}\""
         )
+        // --- PERSONAL FORK HOOKUP ---
+        it.buildConfigField(
+            "String",
+            "GOOGLE_WEATHER_PERSONAL_KEY",
+            "\"${localProperties.getProperty("breezy.personal.googleweather.key") ?: ""}\""
+        )
+        it.buildConfigField(
+            "String",
+            "PANAHON_ATMO_PROXY_URL",
+            "\"${localProperties.getProperty("breezy.personal.panahon.proxyUrl") ?: ""}\""
+        )
+        it.buildConfigField(
+            "String",
+            "PANAHON_ATMO_PROXY_KEY",
+            "\"${localProperties.getProperty("breezy.personal.panahon.proxyKey") ?: ""}\""
+        )
+        // --- END PERSONAL FORK HOOKUP ---
     }
 
     flavorDimensions.add("default")
