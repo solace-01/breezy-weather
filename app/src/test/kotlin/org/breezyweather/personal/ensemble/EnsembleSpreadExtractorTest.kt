@@ -1,0 +1,152 @@
+package org.breezyweather.personal.ensemble
+
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.doubles.shouldBeGreaterThan
+import io.kotest.matchers.doubles.plusOrMinus
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
+import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadExtractor
+import org.breezyweather.personal.ui.uncertainty.SpreadMetric
+import org.junit.jupiter.api.Test
+import java.util.Calendar
+import java.util.TimeZone
+
+class EnsembleSpreadExtractorTest {
+
+    @Test
+    fun `percentile stats handle 51-member zero-inflated precipitation`() {
+        val members = List(40) { 0.0 } + List(6) { 1.5 } + List(5) { 8.0 }
+        val stats = EnsembleStatistics.computeStats(members).shouldNotBeNull()
+
+        stats.memberCount shouldBe 51
+        stats.p10 shouldBe (0.0 plusOrMinus 1e-6)
+        stats.p25 shouldBe (0.0 plusOrMinus 1e-6)
+        stats.p50 shouldBe (0.0 plusOrMinus 1e-6)
+        stats.p75 shouldBe (0.0 plusOrMinus 1e-6)
+        stats.p90 shouldBe (1.5 plusOrMinus 1e-6)
+        stats.mean shouldBe ((49.0 / 51.0) plusOrMinus 1e-6)
+    }
+
+    @Test
+    fun `extractForDay slices day boundaries in Asia_Manila and includes adjacent bounds`() {
+        val tz = TimeZone.getTimeZone("Asia/Manila")
+        val dayStartMs = epochMs(tz, 2026, Calendar.DECEMBER, 11, 0, 0)
+        val dayEndMs = epochMs(tz, 2026, Calendar.DECEMBER, 12, 0, 0)
+
+        val hourly = (-2..26).map { hourOffset ->
+            val ts = dayStartMs + hourOffset * 3_600_000L
+            val base = 24.0 + (hourOffset % 12)
+            EnsembleHourlyPoint(
+                timestampEpochMs = ts,
+                temperatureC = PercentileStats(
+                    mean = base,
+                    p10 = base - 2.0,
+                    p25 = base - 1.0,
+                    p50 = base,
+                    p75 = base + 1.0,
+                    p90 = base + 2.0,
+                    memberCount = 51
+                )
+            )
+        }
+        val entry = EnsembleForecastCacheEntry(
+            locationKey = "14.11_121.14",
+            modelId = "ecmwf_ifs025",
+            fetchedAtEpochMs = dayStartMs,
+            memberCount = 51,
+            hourly = hourly
+        )
+
+        val extracted = EnsembleSpreadExtractor.extractForDay(
+            entry = entry,
+            metric = SpreadMetric.TEMPERATURE,
+            dayStartMs = dayStartMs,
+            dayEndMs = dayEndMs,
+            valueConverter = { c -> c * 9.0 / 5.0 + 32.0 }, // Fahrenheit conversion
+            yStep = 5.0
+        ).shouldNotBeNull()
+
+        extracted.points shouldHaveSize 25 // 00:00 .. 24:00 inclusive
+        extracted.points.first().timestampEpochMs shouldBe dayStartMs
+        extracted.points.last().timestampEpochMs shouldBe dayEndMs
+        extracted.maxY shouldBeGreaterThan extracted.minY
+        extracted.points.all {
+            val s = it.stats
+            s.p10 <= s.p25 && s.p25 <= s.p50 && s.p50 <= s.p75 && s.p75 <= s.p90
+        } shouldBe true
+    }
+
+    @Test
+    fun `extractForDay handles dry precipitation day with non-degenerate Y bounds`() {
+        val tz = TimeZone.getTimeZone("America/New_York")
+        val dayStartMs = epochMs(tz, 2026, Calendar.MARCH, 8, 0, 0) // DST spring-forward day (23h)
+        val dayEndMs = epochMs(tz, 2026, Calendar.MARCH, 9, 0, 0)
+
+        val hourly = (0..22).map { idx ->
+            EnsembleHourlyPoint(
+                timestampEpochMs = dayStartMs + idx * 3_600_000L,
+                precipitationMm = PercentileStats(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 40)
+            )
+        }
+        val entry = EnsembleForecastCacheEntry(
+            locationKey = "40.71_-74.01",
+            modelId = "icon_seamless",
+            fetchedAtEpochMs = dayStartMs,
+            memberCount = 40,
+            hourly = hourly
+        )
+
+        val extracted = EnsembleSpreadExtractor.extractForDay(
+            entry = entry,
+            metric = SpreadMetric.PRECIPITATION,
+            dayStartMs = dayStartMs,
+            dayEndMs = dayEndMs,
+            minPositiveMaxY = 10.0,
+            yStep = 2.0
+        ).shouldNotBeNull()
+
+        extracted.minY shouldBe 0.0
+        extracted.maxY shouldBe 10.0
+    }
+
+    @Test
+    fun `extractForDay returns null when fewer than two points exist in day`() {
+        val tz = TimeZone.getTimeZone("UTC")
+        val dayStartMs = epochMs(tz, 2026, Calendar.DECEMBER, 11, 0, 0)
+        val dayEndMs = epochMs(tz, 2026, Calendar.DECEMBER, 12, 0, 0)
+
+        val entry = EnsembleForecastCacheEntry(
+            locationKey = "0.00_0.00",
+            modelId = "ecmwf_ifs025",
+            fetchedAtEpochMs = dayStartMs,
+            memberCount = 51,
+            hourly = listOf(
+                EnsembleHourlyPoint(
+                    timestampEpochMs = dayStartMs + 3_600_000L,
+                    windSpeedMs = PercentileStats(3.0, 2.0, 2.5, 3.0, 3.5, 4.0, 51)
+                )
+            )
+        )
+
+        EnsembleSpreadExtractor.extractForDay(
+            entry = entry,
+            metric = SpreadMetric.WIND,
+            dayStartMs = dayStartMs,
+            dayEndMs = dayEndMs
+        ).shouldBeNull()
+    }
+
+    private fun epochMs(
+        tz: TimeZone,
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int,
+        minute: Int,
+    ): Long = Calendar.getInstance(tz).apply {
+        clear()
+        set(year, month, day, hour, minute, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+}

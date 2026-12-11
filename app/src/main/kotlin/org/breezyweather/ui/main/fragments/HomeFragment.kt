@@ -22,6 +22,8 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import android.view.LayoutInflater
+import android.view.Menu
+import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -52,6 +54,9 @@ import org.breezyweather.common.options.appearance.BackgroundAnimationMode
 import org.breezyweather.databinding.FragmentHomeBinding
 import org.breezyweather.domain.location.model.getPlace
 import org.breezyweather.domain.settings.SettingsManager
+// --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.personal.ui.compare.ModelCompareActivity
+// --- END PERSONAL FORK HOOKUP ---
 import org.breezyweather.ui.common.widgets.SwipeSwitchLayout
 import org.breezyweather.ui.main.MainActivity
 import org.breezyweather.ui.main.MainActivityViewModel
@@ -194,10 +199,26 @@ class HomeFragment : MainModuleFragment() {
             callback?.onManageIconClicked()
         }
         binding.toolbar.inflateMenu(R.menu.activity_main)
+        // --- PERSONAL FORK HOOKUP ---
+        val compareMenuItem = binding.toolbar.menu.add(
+            Menu.NONE,
+            PERSONAL_MENU_COMPARE_MODELS_ID,
+            200,
+            R.string.personal_compare_models
+        ).apply {
+            setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+            isVisible = false
+        }
+        // --- END PERSONAL FORK HOOKUP ---
         binding.toolbar.setOnMenuItemClickListener { menuItem ->
             when (menuItem.itemId) {
                 R.id.action_edit -> callback?.onEditIconClicked()
                 R.id.action_open_in_other_app -> callback?.onOpenInOtherAppIconClicked()
+                // --- PERSONAL FORK HOOKUP ---
+                PERSONAL_MENU_COMPARE_MODELS_ID -> {
+                    ModelCompareActivity.start(requireContext(), viewModel.currentLocation.value?.location?.formattedId)
+                }
+                // --- END PERSONAL FORK HOOKUP ---
             }
             true
         }
@@ -278,10 +299,16 @@ class HomeFragment : MainModuleFragment() {
                     if (it?.location != null) {
                         binding.toolbar.menu.findItem(R.id.action_edit).isVisible = true
                         binding.toolbar.menu.findItem(R.id.action_open_in_other_app).isVisible = true
+                        // --- PERSONAL FORK HOOKUP ---
+                        compareMenuItem.isVisible = true
+                        // --- END PERSONAL FORK HOOKUP ---
                         binding.emptyText.visibility = if (it.location.weather != null) View.GONE else View.VISIBLE
                     } else {
                         binding.toolbar.menu.findItem(R.id.action_edit).isVisible = false
                         binding.toolbar.menu.findItem(R.id.action_open_in_other_app).isVisible = false
+                        // --- PERSONAL FORK HOOKUP ---
+                        compareMenuItem.isVisible = false
+                        // --- END PERSONAL FORK HOOKUP ---
                         binding.emptyText.visibility = View.GONE
                     }
                     if (it?.location != lastCurrentLocation) {
@@ -522,5 +549,8 @@ class HomeFragment : MainModuleFragment() {
     companion object {
         // 60 is 5 * 4 * 3, which allows us to divide from 1, 2, 3, 4 or 5 and have a whole number
         const val GRID_SPAN_COUNT = 60
+        // --- PERSONAL FORK HOOKUP ---
+        private const val PERSONAL_MENU_COMPARE_MODELS_ID = 0x50455201
+        // --- END PERSONAL FORK HOOKUP ---
     }
 }

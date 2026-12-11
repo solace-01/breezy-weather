@@ -1,0 +1,1360 @@
+package org.breezyweather.personal.ui.compare
+
+import android.content.Context
+import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import breezyweather.domain.location.model.Location
+import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
+import com.patrykandpatrick.vico.compose.cartesian.CartesianDrawingContext
+import com.patrykandpatrick.vico.compose.cartesian.axis.Axis
+import com.patrykandpatrick.vico.compose.cartesian.axis.HorizontalAxis
+import com.patrykandpatrick.vico.compose.cartesian.axis.VerticalAxis
+import com.patrykandpatrick.vico.compose.cartesian.axis.rememberAxisGuidelineComponent
+import com.patrykandpatrick.vico.compose.cartesian.axis.rememberAxisLabelComponent
+import com.patrykandpatrick.vico.compose.cartesian.axis.rememberAxisLineComponent
+import com.patrykandpatrick.vico.compose.cartesian.axis.rememberAxisTickComponent
+import com.patrykandpatrick.vico.compose.cartesian.data.CartesianChartModelProducer
+import com.patrykandpatrick.vico.compose.cartesian.data.CartesianLayerRangeProvider
+import com.patrykandpatrick.vico.compose.cartesian.data.CartesianValueFormatter
+import com.patrykandpatrick.vico.compose.cartesian.data.lineModel
+import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
+import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLine
+import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
+import com.patrykandpatrick.vico.compose.cartesian.marker.CartesianMarker
+import com.patrykandpatrick.vico.compose.cartesian.marker.CartesianMarkerController
+import com.patrykandpatrick.vico.compose.cartesian.marker.CartesianMarkerVisibilityListener
+import com.patrykandpatrick.vico.compose.cartesian.marker.DefaultCartesianMarker
+import com.patrykandpatrick.vico.compose.cartesian.marker.rememberDefaultCartesianMarker
+import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
+import com.patrykandpatrick.vico.compose.cartesian.rememberVicoScrollState
+import com.patrykandpatrick.vico.compose.common.Fill
+import com.patrykandpatrick.vico.compose.common.Insets
+import com.patrykandpatrick.vico.compose.common.component.TextComponent
+import com.patrykandpatrick.vico.compose.common.component.rememberLineComponent
+import com.patrykandpatrick.vico.compose.common.component.rememberShapeComponent
+import com.patrykandpatrick.vico.compose.common.component.rememberTextComponent
+import org.breezyweather.R
+import org.breezyweather.common.extensions.currentLocale
+import org.breezyweather.common.extensions.formatMeasure
+import org.breezyweather.common.extensions.formatPercent
+import org.breezyweather.common.extensions.getFormattedTime
+import org.breezyweather.common.extensions.getThemeColor
+import org.breezyweather.common.extensions.getWeek
+import org.breezyweather.common.extensions.is12Hour
+import org.breezyweather.common.extensions.setSystemBarStyle
+import org.breezyweather.common.extensions.windowHeightInDp
+import org.breezyweather.domain.location.model.getPlace
+import org.breezyweather.domain.settings.SettingsManager
+import org.breezyweather.ui.common.widgets.Material3Scaffold
+import org.breezyweather.ui.common.widgets.insets.BWCenterAlignedTopAppBar
+import org.breezyweather.ui.theme.ThemeManager
+import org.breezyweather.ui.theme.compose.BreezyWeatherTheme
+import org.breezyweather.unit.formatting.UnitWidth
+import org.breezyweather.unit.formatting.format
+import org.breezyweather.unit.precipitation.Precipitation.Companion.millimeters
+import org.breezyweather.unit.precipitation.PrecipitationUnit
+import org.breezyweather.unit.precipitation.toPrecipitation
+import org.breezyweather.unit.ratio.Ratio.Companion.percent
+import org.breezyweather.unit.speed.Speed.Companion.metersPerSecond
+import org.breezyweather.unit.speed.SpeedUnit
+import org.breezyweather.unit.speed.toSpeed
+import org.breezyweather.unit.temperature.Temperature.Companion.celsius
+import org.breezyweather.unit.temperature.TemperatureUnit
+import org.breezyweather.unit.temperature.toTemperature
+import java.util.Date
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+@Composable
+internal fun ModelCompareScreen(
+    onBackPressed: () -> Unit,
+    compareViewModel: ModelCompareViewModel = viewModel(),
+) {
+    val uiState by compareViewModel.uiState.collectAsState()
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+
+    val isLightTheme = ThemeManager.isLightTheme(context, uiState.location)
+    LaunchedEffect(uiState.location, isLightTheme) {
+        if (uiState.location != null && activity != null) {
+            activity.window.setSystemBarStyle(isLightTheme)
+        }
+    }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val bannerMessage = uiState.bannerMessageRes?.let { stringResource(it) }
+    LaunchedEffect(bannerMessage) {
+        if (bannerMessage != null) {
+            snackbarHostState.showSnackbar(bannerMessage)
+            compareViewModel.clearBanner()
+        }
+    }
+
+    BreezyWeatherTheme(!isLightTheme) {
+        val palette = remember(isLightTheme) { modelPalette(isLightTheme) }
+        Material3Scaffold(
+            topBar = {
+                BWCenterAlignedTopAppBar(
+                    title = stringResource(R.string.personal_compare_models),
+                    onBackPressed = onBackPressed,
+                    actions = {
+                        IconButton(onClick = { compareViewModel.refreshAll() }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = stringResource(R.string.personal_compare_refresh)
+                            )
+                        }
+                    }
+                )
+            },
+            snackbarHost = { SnackbarHost(snackbarHostState) }
+        ) { paddings ->
+            val location = uiState.location
+            if (location == null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(paddings)
+                ) {
+                    CircularProgressIndicator()
+                }
+                return@Material3Scaffold
+            }
+
+            val loadedModels = remember(
+                uiState.selectedModelIds,
+                uiState.availableModels,
+                uiState.modelStatuses
+            ) {
+                val optionById = uiState.availableModels.associateBy { it.compareId }
+                uiState.selectedModelIds.mapIndexedNotNull { colorIdx, compareId ->
+                    val option = optionById[compareId] ?: return@mapIndexedNotNull null
+                    val status = uiState.modelStatuses[compareId] as? ModelFetchStatus.Loaded
+                        ?: return@mapIndexedNotNull null
+                    Triple(option, colorIdx, status.forecast)
+                }
+            }
+
+            val snapshot = remember(
+                loadedModels,
+                uiState.selectedMetric,
+                uiState.precipSubMode,
+                uiState.selectedHorizon,
+                uiState.windowAnchorEpochMs,
+                location.timeZone
+            ) {
+                ModelCompareAlignment.buildComparisonSnapshot(
+                    models = loadedModels,
+                    metric = uiState.selectedMetric,
+                    precipSubMode = uiState.precipSubMode,
+                    horizon = uiState.selectedHorizon,
+                    nowEpochMs = uiState.windowAnchorEpochMs,
+                    timeZone = location.timeZone
+                )
+            }
+
+            val layoutDir = LocalLayoutDirection.current
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        top = paddings.calculateTopPadding(),
+                        start = paddings.calculateStartPadding(layoutDir),
+                        end = paddings.calculateEndPadding(layoutDir)
+                    ),
+                contentPadding = PaddingValues(
+                    start = dimensionResource(R.dimen.normal_margin),
+                    end = dimensionResource(R.dimen.normal_margin),
+                    top = dimensionResource(R.dimen.small_margin),
+                    bottom = paddings.calculateBottomPadding() + dimensionResource(R.dimen.large_margin)
+                ),
+                verticalArrangement = Arrangement.spacedBy(dimensionResource(R.dimen.normal_margin))
+            ) {
+                item {
+                    LocationAndHorizonHeader(
+                        location = location,
+                        selectedHorizon = uiState.selectedHorizon,
+                        onSelectHorizon = compareViewModel::setHorizon
+                    )
+                }
+
+                item {
+                    ModelSelectorSection(
+                        availableModels = uiState.availableModels,
+                        selectedModelIds = uiState.selectedModelIds,
+                        modelStatuses = uiState.modelStatuses,
+                        palette = palette,
+                        onToggleModel = compareViewModel::toggleModel,
+                        onRetryModel = compareViewModel::retryModel
+                    )
+                }
+
+                item {
+                    MetricTabsSection(
+                        selectedMetric = uiState.selectedMetric,
+                        precipSubMode = uiState.precipSubMode,
+                        onSelectMetric = compareViewModel::setMetric,
+                        onSelectPrecipSubMode = compareViewModel::setPrecipSubMode
+                    )
+                }
+
+                item {
+                    ComparisonChartCard(
+                        location = location,
+                        snapshot = snapshot,
+                        metric = uiState.selectedMetric,
+                        precipSubMode = uiState.precipSubMode,
+                        horizon = uiState.selectedHorizon,
+                        selectedCount = uiState.selectedModelIds.size,
+                        anyLoading = uiState.selectedModelIds.any {
+                            uiState.modelStatuses[it] is ModelFetchStatus.Loading
+                        },
+                        palette = palette
+                    )
+                }
+
+                item {
+                    ComparisonSummaryTableCard(
+                        snapshot = snapshot,
+                        metric = uiState.selectedMetric,
+                        precipSubMode = uiState.precipSubMode,
+                        selectedCount = uiState.selectedModelIds.size,
+                        palette = palette
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocationAndHorizonHeader(
+    location: Location,
+    selectedHorizon: CompareHorizon,
+    onSelectHorizon: (CompareHorizon) -> Unit,
+) {
+    val context = LocalContext.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = location.getPlace(context),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
+        ) {
+            ToggleButton(
+                checked = selectedHorizon == CompareHorizon.HOURS_24,
+                onCheckedChange = { onSelectHorizon(CompareHorizon.HOURS_24) },
+                shapes = ButtonGroupDefaults.connectedLeadingButtonShapes()
+            ) {
+                if (selectedHorizon == CompareHorizon.HOURS_24) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(ToggleButtonDefaults.IconSize)
+                    )
+                    Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
+                }
+                Text(stringResource(R.string.personal_compare_horizon_24h))
+            }
+            ToggleButton(
+                checked = selectedHorizon == CompareHorizon.HOURS_48,
+                onCheckedChange = { onSelectHorizon(CompareHorizon.HOURS_48) },
+                shapes = ButtonGroupDefaults.connectedTrailingButtonShapes()
+            ) {
+                if (selectedHorizon == CompareHorizon.HOURS_48) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(ToggleButtonDefaults.IconSize)
+                    )
+                    Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
+                }
+                Text(stringResource(R.string.personal_compare_horizon_48h))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModelSelectorSection(
+    availableModels: List<CompareModelOption>,
+    selectedModelIds: List<String>,
+    modelStatuses: Map<String, ModelFetchStatus>,
+    palette: List<Color>,
+    onToggleModel: (String) -> Unit,
+    onRetryModel: (String) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = stringResource(R.string.personal_compare_subtitle_hint),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "${selectedModelIds.size}/${ModelCompareViewModel.MAX_SELECTED_MODELS}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(availableModels, key = { it.compareId }) { option ->
+                val selectedIdx = selectedModelIds.indexOf(option.compareId)
+                val isSelected = selectedIdx >= 0
+                val status = modelStatuses[option.compareId]
+                val swatchColor = if (isSelected) {
+                    palette[selectedIdx % palette.size]
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { onToggleModel(option.compareId) },
+                    label = {
+                        Text(
+                            text = option.displayName,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    leadingIcon = if (isSelected) {
+                        {
+                            when (status) {
+                                is ModelFetchStatus.Loading -> CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                is ModelFetchStatus.Error -> Icon(
+                                    imageVector = Icons.Outlined.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                else -> Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(swatchColor)
+                                )
+                            }
+                        }
+                    } else if (!option.isConfigured) {
+                        {
+                            Icon(
+                                imageVector = Icons.Outlined.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    } else {
+                        null
+                    }
+                )
+            }
+        }
+
+        if (selectedModelIds.size < ModelCompareViewModel.MIN_SELECTED_MODELS) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.personal_compare_need_two),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+
+        val failedSelected = selectedModelIds.mapNotNull { id ->
+            val err = modelStatuses[id] as? ModelFetchStatus.Error ?: return@mapNotNull null
+            val opt = availableModels.firstOrNull { it.compareId == id } ?: return@mapNotNull null
+            opt to err
+        }
+        if (failedSelected.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    failedSelected.forEach { (option, err) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = option.displayName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = err.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                            if (!err.needsConfig) {
+                                TextButton(onClick = { onRetryModel(option.compareId) }) {
+                                    Text(stringResource(R.string.personal_compare_retry))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricTabsSection(
+    selectedMetric: CompareMetric,
+    precipSubMode: PrecipSubMode,
+    onSelectMetric: (CompareMetric) -> Unit,
+    onSelectPrecipSubMode: (PrecipSubMode) -> Unit,
+) {
+    val metrics = CompareMetric.entries
+    Column(modifier = Modifier.fillMaxWidth()) {
+        PrimaryScrollableTabRow(
+            selectedTabIndex = metrics.indexOf(selectedMetric),
+            edgePadding = 0.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            metrics.forEach { metric ->
+                Tab(
+                    selected = selectedMetric == metric,
+                    onClick = { onSelectMetric(metric) },
+                    text = { Text(text = stringResource(metricTitleRes(metric))) }
+                )
+            }
+        }
+
+        if (selectedMetric == CompareMetric.PRECIPITATION) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                ToggleButton(
+                    checked = precipSubMode == PrecipSubMode.AMOUNT_MM,
+                    onCheckedChange = { onSelectPrecipSubMode(PrecipSubMode.AMOUNT_MM) },
+                    modifier = Modifier.weight(1f),
+                    shapes = ButtonGroupDefaults.connectedLeadingButtonShapes()
+                ) {
+                    if (precipSubMode == PrecipSubMode.AMOUNT_MM) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(ToggleButtonDefaults.IconSize)
+                        )
+                        Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
+                    }
+                    Text(stringResource(R.string.personal_compare_precip_mm))
+                }
+                ToggleButton(
+                    checked = precipSubMode == PrecipSubMode.PROBABILITY_PCT,
+                    onCheckedChange = { onSelectPrecipSubMode(PrecipSubMode.PROBABILITY_PCT) },
+                    modifier = Modifier.weight(1f),
+                    shapes = ButtonGroupDefaults.connectedTrailingButtonShapes()
+                ) {
+                    if (precipSubMode == PrecipSubMode.PROBABILITY_PCT) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(ToggleButtonDefaults.IconSize)
+                        )
+                        Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
+                    }
+                    Text(stringResource(R.string.personal_compare_precip_prob))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComparisonChartCard(
+    location: Location,
+    snapshot: ModelCompareSnapshot,
+    metric: CompareMetric,
+    precipSubMode: PrecipSubMode,
+    horizon: CompareHorizon,
+    selectedCount: Int,
+    anyLoading: Boolean,
+    palette: List<Color>,
+) {
+    val context = LocalContext.current
+    val settings = remember(context) { SettingsManager.getInstance(context) }
+    val temperatureUnit = remember(settings) { settings.getTemperatureUnit(context) }
+    val precipitationUnit = remember(settings) { settings.getPrecipitationUnit(context) }
+    val speedUnit = remember(settings) { settings.getSpeedUnit(context) }
+
+    val convertFromCanonical: (Double) -> Double = remember(metric, precipSubMode, temperatureUnit, precipitationUnit, speedUnit) {
+        { raw ->
+            when (metric) {
+                CompareMetric.PRECIPITATION -> {
+                    if (precipSubMode == PrecipSubMode.AMOUNT_MM) {
+                        raw.millimeters.toDouble(precipitationUnit)
+                    } else {
+                        raw
+                    }
+                }
+                CompareMetric.TEMPERATURE -> raw.celsius.toDouble(temperatureUnit)
+                CompareMetric.WIND -> raw.metersPerSecond.toDouble(speedUnit)
+                CompareMetric.UV -> raw
+                CompareMetric.AIR_QUALITY -> raw
+            }
+        }
+    }
+
+    val formatDisplayValue: (Double) -> String = remember(
+        context,
+        metric,
+        precipSubMode,
+        temperatureUnit,
+        precipitationUnit,
+        speedUnit
+    ) {
+        { displayValue ->
+            formatCompareValue(
+                context = context,
+                displayValue = displayValue,
+                metric = metric,
+                precipSubMode = precipSubMode,
+                temperatureUnit = temperatureUnit,
+                precipitationUnit = precipitationUnit,
+                speedUnit = speedUnit
+            )
+        }
+    }
+
+    val activeSeries = remember(snapshot.alignedSeries) {
+        snapshot.alignedSeries.filter { it.hourlyValues.isNotEmpty() }
+    }
+    val hasDrawableChart = remember(activeSeries) {
+        activeSeries.any { it.hourlyValues.size >= 2 } &&
+            snapshot.windowEndMs > snapshot.windowStartMs
+    }
+
+    var scrubbedSlotMs: Long? by remember(snapshot) { mutableStateOf(null) }
+
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+        ) {
+            ScrubReadoutBanner(
+                location = location,
+                horizon = horizon,
+                scrubbedSlotMs = scrubbedSlotMs,
+                activeSeries = activeSeries,
+                palette = palette,
+                convert = convertFromCanonical,
+                formatDisplayValue = formatDisplayValue
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (selectedCount < ModelCompareViewModel.MIN_SELECTED_MODELS) {
+                EmptyChartBox(text = stringResource(R.string.personal_compare_need_two))
+            } else if (!hasDrawableChart) {
+                if (anyLoading) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp)
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                } else {
+                    EmptyChartBox(
+                        text = stringResource(
+                            R.string.personal_compare_no_metric_data,
+                            stringResource(metricTitleRes(metric))
+                        )
+                    )
+                }
+            } else {
+                val (minY, maxY, yStep) = remember(
+                    activeSeries,
+                    metric,
+                    precipSubMode,
+                    temperatureUnit,
+                    precipitationUnit,
+                    speedUnit
+                ) {
+                    computeChartBounds(
+                        activeSeries = activeSeries,
+                        metric = metric,
+                        precipSubMode = precipSubMode,
+                        convert = convertFromCanonical,
+                        temperatureUnit = temperatureUnit,
+                        precipitationUnit = precipitationUnit,
+                        speedUnit = speedUnit
+                    )
+                }
+
+                val modelProducer = remember(activeSeries.size) { CartesianChartModelProducer() }
+                LaunchedEffect(activeSeries, convertFromCanonical) {
+                    if (activeSeries.isNotEmpty()) {
+                        modelProducer.runTransaction {
+                            lineModel {
+                                activeSeries.forEach { seriesData ->
+                                    series(
+                                        x = seriesData.hourlyValues.keys.toList(),
+                                        y = seriesData.hourlyValues.values.map(convertFromCanonical)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val isLightTheme = ThemeManager.isLightTheme(context, location)
+                val lineColor = Color(context.getThemeColor(com.google.android.material.R.attr.colorOutline))
+                val labelColor = colorResource(
+                    if (isLightTheme) R.color.colorTextGrey else R.color.colorTextGrey2nd
+                )
+
+                val markerVisibilityListener = remember(snapshot) {
+                    object : CartesianMarkerVisibilityListener {
+                        override fun onShown(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
+                            val rawX = targets.firstOrNull()?.x?.toLong()
+                            scrubbedSlotMs = rawX?.let { x ->
+                                snapshot.canonicalSlotsMs.minByOrNull { abs(it - x) }
+                            }
+                        }
+
+                        override fun onUpdated(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
+                            onShown(marker, targets)
+                        }
+
+                        override fun onHidden(marker: CartesianMarker) {
+                            scrubbedSlotMs = null
+                        }
+                    }
+                }
+
+                val timeValueFormatter = CartesianValueFormatter { _, value, _ ->
+                    val date = Date(value.toLong())
+                    if (horizon == CompareHorizon.HOURS_48) {
+                        "${date.getWeek(location, context)} ${date.getFormattedTime(location, context, context.is12Hour)}"
+                    } else {
+                        date.getFormattedTime(location, context, context.is12Hour)
+                    }
+                }
+
+                val marker = rememberDefaultCartesianMarker(
+                    label = rememberTextComponent(
+                        style = TextStyle(
+                            color = Color(context.getThemeColor(com.google.android.material.R.attr.colorOnPrimary)),
+                            textAlign = TextAlign.Center
+                        ),
+                        background = rememberShapeComponent(
+                            fill = Fill(Color(context.getThemeColor(androidx.appcompat.R.attr.colorPrimary))),
+                            shape = RoundedCornerShape(50),
+                            shadows = listOf(Shadow(radius = 4.dp, spread = 2.dp))
+                        ),
+                        padding = Insets(
+                            dimensionResource(R.dimen.normal_margin),
+                            dimensionResource(R.dimen.small_margin)
+                        ),
+                        minWidth = TextComponent.MinWidth.fixed(40.dp)
+                    ),
+                    guideline = rememberLineComponent(fill = Fill(labelColor)),
+                    valueFormatter = remember(location, context) {
+                        DefaultCartesianMarker.ValueFormatter { _, targets ->
+                            val x = targets.firstOrNull()?.x?.toLong()
+                            if (x != null) {
+                                val d = Date(x)
+                                "${d.getWeek(location, context)} · ${d.getFormattedTime(location, context, context.is12Hour)}"
+                            } else {
+                                ""
+                            }
+                        }
+                    }
+                )
+
+                val lines = activeSeries.map { seriesData ->
+                    val seriesColor = palette[seriesData.colorIndex % palette.size]
+                    LineCartesianLayer.rememberLine(
+                        fill = LineCartesianLayer.LineFill.single(Fill(seriesColor)),
+                        areaFill = null,
+                        stroke = LineCartesianLayer.LineStroke.Continuous(3.dp),
+                        interpolator = LineCartesianLayer.Interpolator.Sharp
+                    )
+                }
+
+                CartesianChartHost(
+                    chart = rememberCartesianChart(
+                        rememberLineCartesianLayer(
+                            lineProvider = LineCartesianLayer.LineProvider.series(lines),
+                            rangeProvider = CartesianLayerRangeProvider.fixed(
+                                minX = snapshot.windowStartMs.toDouble(),
+                                maxX = snapshot.windowEndMs.toDouble(),
+                                minY = minY,
+                                maxY = maxY
+                            ),
+                            verticalAxisPosition = Axis.Position.Vertical.End
+                        ),
+                        endAxis = VerticalAxis.rememberEnd(
+                            line = rememberAxisLineComponent(fill = Fill(lineColor)),
+                            label = rememberAxisLabelComponent(style = TextStyle(color = labelColor)),
+                            valueFormatter = { _, value, _ -> formatDisplayValue(value) },
+                            tick = rememberAxisTickComponent(fill = Fill(lineColor)),
+                            guideline = rememberAxisGuidelineComponent(fill = Fill(lineColor)),
+                            itemPlacer = remember(yStep) { VerticalAxis.ItemPlacer.step({ yStep }) }
+                        ),
+                        bottomAxis = HorizontalAxis.rememberBottom(
+                            line = rememberAxisLineComponent(fill = Fill(lineColor)),
+                            label = rememberAxisLabelComponent(style = TextStyle(color = labelColor)),
+                            valueFormatter = timeValueFormatter,
+                            tick = rememberAxisTickComponent(fill = Fill(lineColor)),
+                            guideline = rememberAxisGuidelineComponent(fill = Fill(lineColor)),
+                            itemPlacer = remember(snapshot.windowStartMs, horizon) {
+                                CompareTimeAxisItemPlacer(
+                                    windowStartMs = snapshot.windowStartMs,
+                                    horizonHours = horizon.hours
+                                )
+                            }
+                        ),
+                        marker = marker,
+                        markerVisibilityListener = markerVisibilityListener,
+                        markerController = CartesianMarkerController.rememberShowOnPress(consumeMoveEvents = true)
+                    ),
+                    modelProducer = modelProducer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(max(160f, context.windowHeightInDp.div(4)).dp),
+                    scrollState = rememberVicoScrollState(scrollEnabled = false),
+                    animateIn = SettingsManager.getInstance(context).isElementsAnimationEnabled
+                )
+            }
+
+            if (snapshot.alignedSeries.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    snapshot.alignedSeries.forEach { seriesData ->
+                        val color = palette[seriesData.colorIndex % palette.size]
+                        val hasData = seriesData.hourlyValues.isNotEmpty()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .width(14.dp)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(if (hasData) color else color.copy(alpha = 0.35f))
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (hasData) {
+                                    seriesData.displayName
+                                } else {
+                                    "${seriesData.displayName} (${stringResource(R.string.personal_compare_model_no_data)})"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (hasData) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScrubReadoutBanner(
+    location: Location,
+    horizon: CompareHorizon,
+    scrubbedSlotMs: Long?,
+    activeSeries: List<AlignedModelSeries>,
+    palette: List<Color>,
+    convert: (Double) -> Double,
+    formatDisplayValue: (Double) -> String,
+) {
+    val context = LocalContext.current
+    if (scrubbedSlotMs == null) {
+        Text(
+            text = stringResource(R.string.personal_compare_scrub_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        return
+    }
+
+    val d = Date(scrubbedSlotMs)
+    val header = if (horizon == CompareHorizon.HOURS_48) {
+        "${d.getWeek(location, context)} · ${d.getFormattedTime(location, context, context.is12Hour)}"
+    } else {
+        d.getFormattedTime(location, context, context.is12Hour)
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = header,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            activeSeries.forEach { seriesData ->
+                val raw = seriesData.hourlyValues[scrubbedSlotMs]
+                val color = palette[seriesData.colorIndex % palette.size]
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(color)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "${seriesData.displayName}: ${raw?.let { formatDisplayValue(convert(it)) } ?: "—"}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyChartBox(text: String) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(140.dp)
+            .padding(horizontal = 16.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun ComparisonSummaryTableCard(
+    snapshot: ModelCompareSnapshot,
+    metric: CompareMetric,
+    precipSubMode: PrecipSubMode,
+    selectedCount: Int,
+    palette: List<Color>,
+) {
+    val context = LocalContext.current
+    val settings = remember(context) { SettingsManager.getInstance(context) }
+    val temperatureUnit = remember(settings) { settings.getTemperatureUnit(context) }
+    val precipitationUnit = remember(settings) { settings.getPrecipitationUnit(context) }
+    val speedUnit = remember(settings) { settings.getSpeedUnit(context) }
+
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.personal_compare_summary_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                AgreementBadge(agreement = snapshot.agreement)
+            }
+
+            val spreadText = snapshot.agreement.averageHourlySpread?.let { avgSpread ->
+                formatSpreadValue(
+                    context = context,
+                    rawSpread = avgSpread,
+                    metric = metric,
+                    precipSubMode = precipSubMode,
+                    temperatureUnit = temperatureUnit,
+                    precipitationUnit = precipitationUnit,
+                    speedUnit = speedUnit
+                )
+            }
+            if (spreadText != null) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = stringResource(R.string.personal_compare_avg_spread, spreadText),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            if (selectedCount < ModelCompareViewModel.MIN_SELECTED_MODELS || snapshot.summaryRows.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.personal_compare_need_two),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                return@Surface
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.personal_compare_col_model),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1.4f)
+                )
+                Text(
+                    text = stringResource(R.string.personal_compare_col_next_12h),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = stringResource(R.string.personal_compare_col_next_24h),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            snapshot.summaryRows.forEach { row ->
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                )
+                val dotColor = palette[row.colorIndex % palette.size]
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1.4f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = row.displayName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = formatSummaryCell(
+                            context = context,
+                            metric = metric,
+                            peak = row.next12hPeak,
+                            total = row.next12hTotal,
+                            min = row.next12hMin,
+                            secondaryPeak = row.next12hSecondaryPeak,
+                            temperatureUnit = temperatureUnit,
+                            precipitationUnit = precipitationUnit,
+                            speedUnit = speedUnit
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = formatSummaryCell(
+                            context = context,
+                            metric = metric,
+                            peak = row.next24hPeak,
+                            total = row.next24hTotal,
+                            min = row.next24hMin,
+                            secondaryPeak = row.next24hSecondaryPeak,
+                            temperatureUnit = temperatureUnit,
+                            precipitationUnit = precipitationUnit,
+                            speedUnit = speedUnit
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgreementBadge(agreement: AgreementSummary) {
+    val (labelRes, bgColor, textColor) = when (agreement.level) {
+        ModelAgreementLevel.HIGH -> Triple(
+            R.string.personal_compare_agreement_high,
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer
+        )
+        ModelAgreementLevel.MODERATE -> Triple(
+            R.string.personal_compare_agreement_moderate,
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer
+        )
+        ModelAgreementLevel.LOW -> Triple(
+            R.string.personal_compare_agreement_low,
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer
+        )
+        ModelAgreementLevel.INSUFFICIENT_DATA -> Triple(
+            R.string.personal_compare_agreement_na,
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = bgColor
+    ) {
+        Text(
+            text = stringResource(labelRes),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = textColor,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+    }
+}
+
+private class CompareTimeAxisItemPlacer(
+    windowStartMs: Long,
+    horizonHours: Int,
+) : HorizontalAxis.ItemPlacer by HorizontalAxis.ItemPlacer.segmented(shiftExtremeLines = false) {
+
+    private val labelValues: List<Double> = buildList {
+        val stepHours = if (horizonHours <= 24) 6 else 12
+        var offset = stepHours
+        while (offset < horizonHours) {
+            add((windowStartMs + offset * ModelCompareAlignment.HOUR_MS).toDouble())
+            offset += stepHours
+        }
+    }
+
+    override fun getLabelValues(
+        context: CartesianDrawingContext,
+        visibleXRange: ClosedFloatingPointRange<Double>,
+        fullXRange: ClosedFloatingPointRange<Double>,
+        maxLabelWidth: Float,
+    ): List<Double> = labelValues
+
+    override fun getLineValues(
+        context: CartesianDrawingContext,
+        visibleXRange: ClosedFloatingPointRange<Double>,
+        fullXRange: ClosedFloatingPointRange<Double>,
+        maxLabelWidth: Float,
+    ): List<Double>? = null
+}
+
+private fun modelPalette(isLightTheme: Boolean): List<Color> {
+    return if (isLightTheme) {
+        listOf(
+            Color(0xFF1B6EF3),
+            Color(0xFFD9534F),
+            Color(0xFF1F9D68),
+            Color(0xFF8B5CF6)
+        )
+    } else {
+        listOf(
+            Color(0xFF7CB4FF),
+            Color(0xFFFF8A80),
+            Color(0xFF6EE7B7),
+            Color(0xFFC4B5FD)
+        )
+    }
+}
+
+private fun metricTitleRes(metric: CompareMetric): Int = when (metric) {
+    CompareMetric.PRECIPITATION -> R.string.personal_compare_metric_precip
+    CompareMetric.TEMPERATURE -> R.string.personal_compare_metric_temp
+    CompareMetric.WIND -> R.string.personal_compare_metric_wind
+    CompareMetric.UV -> R.string.personal_compare_metric_uv
+    CompareMetric.AIR_QUALITY -> R.string.personal_compare_metric_aqi
+}
+
+private fun computeChartBounds(
+    activeSeries: List<AlignedModelSeries>,
+    metric: CompareMetric,
+    precipSubMode: PrecipSubMode,
+    convert: (Double) -> Double,
+    temperatureUnit: TemperatureUnit,
+    precipitationUnit: PrecipitationUnit,
+    speedUnit: SpeedUnit,
+): Triple<Double, Double, Double> {
+    val allDisplayValues = activeSeries.flatMap { it.hourlyValues.values }.map(convert)
+    val rawMin = allDisplayValues.minOrNull() ?: 0.0
+    val rawMax = allDisplayValues.maxOrNull() ?: 1.0
+
+    return when (metric) {
+        CompareMetric.PRECIPITATION -> {
+            if (precipSubMode == PrecipSubMode.PROBABILITY_PCT) {
+                Triple(0.0, 100.0, 20.0)
+            } else {
+                val step = precipitationUnit.chartStep
+                val minCeiling = breezyweather.domain.weather.model.Precipitation.PRECIPITATION_HOURLY_HEAVY
+                    .millimeters.toDouble(precipitationUnit)
+                val roundedMax = ceil(max(rawMax, minCeiling) / step) * step
+                Triple(0.0, max(roundedMax, step), step)
+            }
+        }
+        CompareMetric.TEMPERATURE -> {
+            val step = temperatureUnit.chartStep
+            val minY = floor(rawMin / step) * step
+            val maxY = ceil(rawMax / step) * step
+            Triple(minY, if (maxY <= minY) minY + step else maxY, step)
+        }
+        CompareMetric.WIND -> {
+            val step = speedUnit.chartStep
+            val minCeiling = 15.0.metersPerSecond.toDouble(speedUnit)
+            val roundedMax = ceil(max(rawMax, minCeiling) / step) * step
+            Triple(0.0, max(roundedMax, step), step)
+        }
+        CompareMetric.UV -> {
+            val step = 2.0
+            val roundedMax = ceil(max(rawMax, 6.0) / step) * step
+            Triple(0.0, roundedMax, step)
+        }
+        CompareMetric.AIR_QUALITY -> {
+            val step = 25.0
+            val roundedMax = ceil(max(rawMax, 50.0) / step) * step
+            Triple(0.0, roundedMax, step)
+        }
+    }
+}
+
+private fun formatCompareValue(
+    context: Context,
+    displayValue: Double,
+    metric: CompareMetric,
+    precipSubMode: PrecipSubMode,
+    temperatureUnit: TemperatureUnit,
+    precipitationUnit: PrecipitationUnit,
+    speedUnit: SpeedUnit,
+): String {
+    return when (metric) {
+        CompareMetric.PRECIPITATION -> {
+            if (precipSubMode == PrecipSubMode.AMOUNT_MM) {
+                displayValue.toPrecipitation(precipitationUnit).formatMeasure(context, precipitationUnit)
+            } else {
+                displayValue.coerceIn(0.0, 100.0).percent.formatPercent(context)
+            }
+        }
+        CompareMetric.TEMPERATURE -> displayValue.toTemperature(temperatureUnit).formatMeasure(
+            context = context,
+            unit = temperatureUnit,
+            valueWidth = UnitWidth.NARROW,
+            unitWidth = UnitWidth.NARROW
+        )
+        CompareMetric.WIND -> displayValue.toSpeed(speedUnit).formatMeasure(context)
+        CompareMetric.UV -> displayValue.format(decimals = 1, locale = context.currentLocale)
+        CompareMetric.AIR_QUALITY -> displayValue.roundToInt().format(decimals = 0, locale = context.currentLocale)
+    }
+}
+
+private fun formatSpreadValue(
+    context: Context,
+    rawSpread: Double,
+    metric: CompareMetric,
+    precipSubMode: PrecipSubMode,
+    temperatureUnit: TemperatureUnit,
+    precipitationUnit: PrecipitationUnit,
+    speedUnit: SpeedUnit,
+): String {
+    return when (metric) {
+        CompareMetric.PRECIPITATION -> {
+            if (precipSubMode == PrecipSubMode.AMOUNT_MM) {
+                rawSpread.millimeters.formatMeasure(context, precipitationUnit)
+            } else {
+                rawSpread.percent.formatPercent(context)
+            }
+        }
+        CompareMetric.TEMPERATURE -> {
+            val displayDelta = rawSpread.celsius.toDouble(temperatureUnit) - 0.0.celsius.toDouble(temperatureUnit)
+            "${displayDelta.format(decimals = 1, locale = context.currentLocale)} ${temperatureUnit.getDisplayName(context, context.currentLocale)}"
+        }
+        CompareMetric.WIND -> rawSpread.metersPerSecond.formatMeasure(context)
+        CompareMetric.UV -> rawSpread.format(decimals = 1, locale = context.currentLocale)
+        CompareMetric.AIR_QUALITY -> "${rawSpread.roundToInt()} AQI"
+    }
+}
+
+private fun formatSummaryCell(
+    context: Context,
+    metric: CompareMetric,
+    peak: Double?,
+    total: Double?,
+    min: Double?,
+    secondaryPeak: Double?,
+    temperatureUnit: TemperatureUnit,
+    precipitationUnit: PrecipitationUnit,
+    speedUnit: SpeedUnit,
+): String {
+    return when (metric) {
+        CompareMetric.PRECIPITATION -> {
+            val totalStr = total?.let { it.millimeters.formatMeasure(context, precipitationUnit) }
+            val peakStr = peak?.let { it.millimeters.formatMeasure(context, precipitationUnit) }
+            val probStr = secondaryPeak?.let { it.coerceIn(0.0, 100.0).percent.formatPercent(context) }
+            when {
+                totalStr != null && peakStr != null && probStr != null -> "$totalStr\nPeak $peakStr · $probStr"
+                totalStr != null && peakStr != null -> "$totalStr\nPeak $peakStr"
+                probStr != null -> "Peak $probStr"
+                else -> "—"
+            }
+        }
+        CompareMetric.TEMPERATURE -> {
+            if (peak != null && min != null) {
+                val hi = peak.celsius.formatMeasure(context, temperatureUnit, UnitWidth.NARROW, UnitWidth.NARROW)
+                val lo = min.celsius.formatMeasure(context, temperatureUnit, UnitWidth.NARROW, UnitWidth.NARROW)
+                "$lo – $hi"
+            } else {
+                "—"
+            }
+        }
+        CompareMetric.WIND -> {
+            peak?.let { "Peak ${it.metersPerSecond.formatMeasure(context)}" } ?: "—"
+        }
+        CompareMetric.UV -> {
+            peak?.let { "Peak ${it.format(decimals = 1, locale = context.currentLocale)}" } ?: "—"
+        }
+        CompareMetric.AIR_QUALITY -> {
+            peak?.let { "Peak ${it.roundToInt()} AQI" } ?: "—"
+        }
+    }
+}

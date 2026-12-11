@@ -144,6 +144,13 @@
             android:label="@string/daily_forecast"
             android:theme="@style/BreezyWeatherTheme" />
 
+        <!-- PERSONAL FORK HOOKUP -->
+        <activity
+            android:name=".personal.ui.compare.ModelCompareActivity"
+            android:label="@string/personal_compare_models"
+            android:theme="@style/BreezyWeatherTheme" />
+        <!-- END PERSONAL FORK HOOKUP -->
+
         <activity
             android:name=".ui.alert.AlertActivity"
             android:label="@string/alerts"

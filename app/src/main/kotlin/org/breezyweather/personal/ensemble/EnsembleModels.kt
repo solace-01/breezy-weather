@@ -3,6 +3,12 @@ package org.breezyweather.personal.ensemble
 import kotlinx.serialization.Serializable
 
 /**
+ * Marker interface for weather sources that populate per-hour percentile distributions
+ * into [EnsembleCacheStore].
+ */
+interface EnsembleSpreadSource
+
+/**
  * Summary statistics across ensemble members for a single forecast hour.
  */
 @Serializable

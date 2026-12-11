@@ -97,6 +97,10 @@ import org.breezyweather.common.extensions.toBitmap
 import org.breezyweather.common.extensions.toDate
 import org.breezyweather.common.options.appearance.DetailScreen
 import org.breezyweather.domain.settings.SettingsManager
+// --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadChartHost
+import org.breezyweather.personal.ui.uncertainty.SpreadMetric
+// --- END PERSONAL FORK HOOKUP ---
 import org.breezyweather.ui.common.charts.compose.BreezyLineChart
 import org.breezyweather.ui.common.charts.compose.IconCartesianMarker
 import org.breezyweather.ui.common.widgets.AnimatableIconView
@@ -217,15 +221,24 @@ fun DetailsConditions(
         }
         if (mappedValues.size >= DetailScreen.CHART_MIN_COUNT) {
             item {
-                TemperatureChart(
-                    location,
-                    mappedValues,
-                    selectedChart != DetailScreen.TAG_FEELS_LIKE,
-                    normals,
-                    daily,
-                    temperatureUnit,
-                    markerVisibilityListener
-                )
+                // --- PERSONAL FORK HOOKUP ---
+                EnsembleSpreadChartHost(
+                    location = location,
+                    daily = daily,
+                    metric = SpreadMetric.TEMPERATURE,
+                    enabled = selectedChart != DetailScreen.TAG_FEELS_LIKE
+                ) {
+                    TemperatureChart(
+                        location,
+                        mappedValues,
+                        selectedChart != DetailScreen.TAG_FEELS_LIKE,
+                        normals,
+                        daily,
+                        temperatureUnit,
+                        markerVisibilityListener
+                    )
+                }
+                // --- END PERSONAL FORK HOOKUP ---
             }
         } else {
             item {

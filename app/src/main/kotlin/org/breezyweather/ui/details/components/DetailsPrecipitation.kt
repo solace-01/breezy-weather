@@ -73,6 +73,10 @@ import org.breezyweather.common.extensions.toDate
 import org.breezyweather.common.options.appearance.DetailScreen
 import org.breezyweather.common.utils.UnitUtils
 import org.breezyweather.domain.settings.SettingsManager
+// --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadChartHost
+import org.breezyweather.personal.ui.uncertainty.SpreadMetric
+// --- END PERSONAL FORK HOOKUP ---
 import org.breezyweather.ui.common.charts.compose.BreezyBarChart
 import org.breezyweather.ui.common.charts.compose.BreezyLineChart
 import org.breezyweather.unit.formatting.UnitWidth
@@ -168,7 +172,15 @@ fun DetailsPrecipitation(
         }
         if (mappedQuantityValues.size >= DetailScreen.CHART_MIN_COUNT) {
             item {
-                PrecipitationChart(location, mappedQuantityValues, daily, quantityMarkerVisibilityListener)
+                // --- PERSONAL FORK HOOKUP ---
+                EnsembleSpreadChartHost(
+                    location = location,
+                    daily = daily,
+                    metric = SpreadMetric.PRECIPITATION
+                ) {
+                    PrecipitationChart(location, mappedQuantityValues, daily, quantityMarkerVisibilityListener)
+                }
+                // --- END PERSONAL FORK HOOKUP ---
             }
         } else {
             item {

@@ -15,6 +15,7 @@ import org.breezyweather.common.source.HttpSource
 import org.breezyweather.common.source.WeatherSource
 import org.breezyweather.domain.settings.SourceConfigStore
 import org.breezyweather.personal.ensemble.EnsembleCacheStore
+import org.breezyweather.personal.ensemble.EnsembleSpreadSource
 import retrofit2.Retrofit
 import java.util.TimeZone
 import javax.inject.Inject
@@ -28,7 +29,7 @@ class OpenMeteoEnsembleService @Inject constructor(
     @ApplicationContext context: Context,
     @Named("JsonClient") client: Retrofit.Builder,
     private val ensembleCacheStore: EnsembleCacheStore,
-) : HttpSource(), WeatherSource, ConfigurableSource {
+) : HttpSource(), WeatherSource, ConfigurableSource, EnsembleSpreadSource {
 
     override val id = "openmeteo_ensemble_personal"
     override val name = "Open-Meteo Ensemble"

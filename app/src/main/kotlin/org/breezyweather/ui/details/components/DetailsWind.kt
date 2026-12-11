@@ -86,6 +86,10 @@ import org.breezyweather.domain.settings.SettingsManager
 import org.breezyweather.domain.weather.model.drawableArrow
 import org.breezyweather.domain.weather.model.getDirection
 import org.breezyweather.domain.weather.model.getIndex
+// --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadChartHost
+import org.breezyweather.personal.ui.uncertainty.SpreadMetric
+// --- END PERSONAL FORK HOOKUP ---
 import org.breezyweather.ui.common.charts.compose.BreezyLineChart
 import org.breezyweather.ui.common.charts.compose.IconCartesianMarker
 import org.breezyweather.ui.common.widgets.Material3ExpressiveCardListItem
@@ -152,7 +156,15 @@ fun DetailsWind(
         }
         if (mappedValues.size >= DetailScreen.CHART_MIN_COUNT) {
             item {
-                WindChart(location, mappedValues, daily, markerVisibilityListener)
+                // --- PERSONAL FORK HOOKUP ---
+                EnsembleSpreadChartHost(
+                    location = location,
+                    daily = daily,
+                    metric = SpreadMetric.WIND
+                ) {
+                    WindChart(location, mappedValues, daily, markerVisibilityListener)
+                }
+                // --- END PERSONAL FORK HOOKUP ---
             }
         } else {
             item {

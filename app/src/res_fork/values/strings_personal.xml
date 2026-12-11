@@ -81,4 +81,46 @@
     <string name="personal_live_aqi_us_aqi_tag" translatable="false">US AQI %1$d</string>
     <string name="personal_live_aqi_pm25_tag" translatable="false">PM2.5 %1$.1f µg/m³</string>
     <string name="personal_live_aqi_unavailable" translatable="false">Unavailable</string>
+
+    <!-- Weather Lab Forecast Spread (Mean & Percentiles) -->
+    <string name="personal_spread_toggle" translatable="false">Forecast spread (Mean &amp; Percentiles)</string>
+    <string name="personal_spread_mean" translatable="false">Mean</string>
+    <string name="personal_spread_median" translatable="false">Median (P50)</string>
+    <string name="personal_spread_p25_p75" translatable="false">P25–P75</string>
+    <string name="personal_spread_p10_p90" translatable="false">P10–P90</string>
+    <string name="personal_spread_members_meta" translatable="false">%1$d members · %2$s</string>
+    <string name="personal_spread_tap_hint" translatable="false">Tap or drag chart to inspect hourly percentiles</string>
+
+    <!-- Multi-Model Compare -->
+    <string name="personal_compare_models" translatable="false">Compare models</string>
+    <string name="personal_compare_subtitle_hint" translatable="false">Select 2 to 4 weather models</string>
+    <string name="personal_compare_limit_max" translatable="false">You can compare up to 4 models at a time</string>
+    <string name="personal_compare_need_two" translatable="false">Select at least 2 models to compare</string>
+    <string name="personal_compare_horizon_24h" translatable="false">24h</string>
+    <string name="personal_compare_horizon_48h" translatable="false">48h</string>
+    <string name="personal_compare_metric_precip" translatable="false">Precipitation</string>
+    <string name="personal_compare_metric_temp" translatable="false">Temperature</string>
+    <string name="personal_compare_metric_wind" translatable="false">Wind</string>
+    <string name="personal_compare_metric_uv" translatable="false">UV</string>
+    <string name="personal_compare_metric_aqi" translatable="false">Air Quality</string>
+    <string name="personal_compare_precip_mm" translatable="false">Amount</string>
+    <string name="personal_compare_precip_prob" translatable="false">Probability (%)</string>
+    <string name="personal_compare_refresh" translatable="false">Refresh models</string>
+    <string name="personal_compare_loading" translatable="false">Loading…</string>
+    <string name="personal_compare_not_configured" translatable="false">Needs setup in Settings → Weather sources</string>
+    <string name="personal_compare_error_generic" translatable="false">Failed to load</string>
+    <string name="personal_compare_no_metric_data" translatable="false">No %1$s data from selected models</string>
+    <string name="personal_compare_model_no_data" translatable="false">No data</string>
+    <string name="personal_compare_summary_title" translatable="false">Comparison summary</string>
+    <string name="personal_compare_col_model" translatable="false">Model</string>
+    <string name="personal_compare_col_next_12h" translatable="false">Next 12h</string>
+    <string name="personal_compare_col_next_24h" translatable="false">Next 24h</string>
+    <string name="personal_compare_agreement_high" translatable="false">High agreement</string>
+    <string name="personal_compare_agreement_moderate" translatable="false">Moderate agreement</string>
+    <string name="personal_compare_agreement_low" translatable="false">Low agreement</string>
+    <string name="personal_compare_agreement_na" translatable="false">Need 2+ models</string>
+    <string name="personal_compare_avg_spread" translatable="false">Avg spread: %1$s</string>
+    <string name="personal_compare_scrub_hint" translatable="false">Tap or drag chart to compare models by hour</string>
+    <string name="personal_compare_cached_badge" translatable="false">Cached</string>
+    <string name="personal_compare_retry" translatable="false">Retry</string>
 </resources>
