@@ -24,6 +24,7 @@ sealed class SettingsScreenRouter(val route: String) {
     object Appearance : SettingsScreenRouter("org.breezyweather.ui.settings.appearance")
     object MainScreen : SettingsScreenRouter("org.breezyweather.ui.settings.main")
     object Notifications : SettingsScreenRouter("org.breezyweather.ui.settings.notifications")
+    object ThresholdAlerts : SettingsScreenRouter("org.breezyweather.ui.settings.threshold_alerts")
     object Unit : SettingsScreenRouter("org.breezyweather.ui.settings.unit")
     object Widgets : SettingsScreenRouter("org.breezyweather.ui.settings.widgets")
     object Debug : SettingsScreenRouter("org.breezyweather.ui.settings.debug")

@@ -47,6 +47,7 @@ import org.breezyweather.domain.settings.SettingsManager
 import org.breezyweather.domain.weather.model.getMinutelyDescription
 import org.breezyweather.domain.weather.model.getMinutelyTitle
 import org.breezyweather.domain.weather.model.hasMinutelyPrecipitation
+import org.breezyweather.personal.alerts.ThresholdAlertNotifier
 import java.text.DateFormat
 
 object Notifications {
@@ -143,6 +144,7 @@ object Notifications {
                 }
             )
         )
+        ThresholdAlertNotifier.createChannel(context, GROUP_BREEZY_WEATHER)
     }
 
     private fun getNotificationBuilder(

@@ -123,4 +123,53 @@
     <string name="personal_compare_scrub_hint" translatable="false">Tap or drag chart to compare models by hour</string>
     <string name="personal_compare_cached_badge" translatable="false">Cached</string>
     <string name="personal_compare_retry" translatable="false">Retry</string>
+
+    <!-- 12-Hour Threshold Alerts -->
+    <string name="personal_alerts_channel_name" translatable="false">Threshold Alerts (12h)</string>
+    <string name="personal_alerts_channel_description" translatable="false">12-hour Rain, UV Index, and Air Quality threshold notifications</string>
+    <string name="personal_alerts_screen_title" translatable="false">12-Hour Threshold Alerts</string>
+    <string name="personal_alerts_entry_summary_off" translatable="false">Off · Notify on Rain, UV, or AQI spikes within 12h</string>
+    <string name="personal_alerts_entry_summary_on" translatable="false">Active for %1$d location(s)</string>
+    <string name="personal_alerts_bg_warning_title" translatable="false">Background updates are paused</string>
+    <string name="personal_alerts_bg_warning_summary" translatable="false">Enable a background update interval in Settings → Background updates so 12-hour alerts run automatically.</string>
+    <string name="personal_alerts_no_locations" translatable="false">Add a location first to configure 12-hour threshold alerts.</string>
+    <string name="personal_alerts_location_models" translatable="false">Forecast: %1$s · AQI: %2$s</string>
+    <string name="personal_alerts_enable_title" translatable="false">Enable 12-hour alerts</string>
+    <string name="personal_alerts_enable_on" translatable="false">Monitoring current conditions &amp; next 12 hours for %1$s</string>
+    <string name="personal_alerts_enable_off" translatable="false">Disabled for %1$s</string>
+    <string name="personal_alerts_section_rain" translatable="false">Rain threshold</string>
+    <string name="personal_alerts_rain_enable" translatable="false">Rain alerts</string>
+    <string name="personal_alerts_rain_mode_title" translatable="false">Trigger condition</string>
+    <string name="personal_alerts_rain_mode_either" translatable="false">Either (% OR mm/h)</string>
+    <string name="personal_alerts_rain_mode_both" translatable="false">Both (% AND mm/h)</string>
+    <string name="personal_alerts_rain_prob_title" translatable="false">Precipitation probability</string>
+    <string name="personal_alerts_rain_prob_value" translatable="false">≥ %1$d%%</string>
+    <string name="personal_alerts_rain_intensity_title" translatable="false">Precipitation intensity</string>
+    <string name="personal_alerts_rain_intensity_value" translatable="false">≥ %1$.1f mm/h</string>
+    <string name="personal_alerts_section_uv" translatable="false">UV Index threshold</string>
+    <string name="personal_alerts_uv_enable" translatable="false">UV Index alerts</string>
+    <string name="personal_alerts_uv_threshold_title" translatable="false">UV Index peak</string>
+    <string name="personal_alerts_uv_threshold_value" translatable="false">≥ %1$.1f (%2$s)</string>
+    <string name="personal_alerts_section_aqi" translatable="false">Air Quality (US AQI) threshold</string>
+    <string name="personal_alerts_aqi_enable" translatable="false">Air Quality alerts</string>
+    <string name="personal_alerts_aqi_threshold_title" translatable="false">US AQI peak</string>
+    <string name="personal_alerts_aqi_threshold_value" translatable="false">≥ %1$d (%2$s)</string>
+    <string name="personal_alerts_aqi_live_enable" translatable="false">Include live nearby AQI stations</string>
+    <string name="personal_alerts_aqi_live_summary" translatable="false">Check cached/nearby WAQI, OpenAQ, IQAir, or Sensor.Community readings when available</string>
+    <string name="personal_alerts_section_delivery" translatable="false">Deduplication &amp; delivery</string>
+    <string name="personal_alerts_cooldown_title" translatable="false">Alert cooldown</string>
+    <string name="personal_alerts_cooldown_value" translatable="false">%1$d hr</string>
+    <string name="personal_alerts_cooldown_summary" translatable="false">Avoid repeat alerts for the same metric unless severity jumps significantly</string>
+    <string name="personal_alerts_channel_settings_title" translatable="false">Notification channel settings</string>
+    <string name="personal_alerts_channel_settings_summary" translatable="false">Customize sound, vibration, and priority for Threshold Alerts (12h)</string>
+    <string name="personal_alerts_test_button_title" translatable="false">Test Notification</string>
+    <string name="personal_alerts_test_button_summary" translatable="false">Send a sample 12-hour alert for %1$s</string>
+    <string name="personal_alerts_test_sent" translatable="false">Test notification sent</string>
+    <string name="personal_alerts_test_permission_needed" translatable="false">Notification permission is required to post alerts</string>
+    <string name="personal_alerts_notif_title_rain" translatable="false">Rain Alert · %1$s</string>
+    <string name="personal_alerts_notif_title_uv" translatable="false">UV Alert · %1$s</string>
+    <string name="personal_alerts_notif_title_aqi" translatable="false">Air Quality Alert · %1$s</string>
+    <string name="personal_alerts_notif_title_test" translatable="false">Test Alert · %1$s</string>
+    <string name="personal_alerts_notif_body_future" translatable="false">%1$s (%2$s): %3$s expected (%4$s) around %5$s — within 12h</string>
+    <string name="personal_alerts_notif_body_now" translatable="false">%1$s (%2$s): %3$s right now (%4$s)</string>
 </resources>

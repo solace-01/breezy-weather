@@ -35,11 +35,13 @@ import org.breezyweather.background.forecast.TomorrowForecastNotificationJob
 import org.breezyweather.common.extensions.plus
 import org.breezyweather.common.options.UpdateInterval
 import org.breezyweather.domain.settings.SettingsManager
+import org.breezyweather.personal.alerts.ThresholdAlertStore
 import org.breezyweather.ui.common.composables.AnimatedVisibilitySlideVertically
 import org.breezyweather.ui.common.widgets.Material3Scaffold
 import org.breezyweather.ui.common.widgets.generateCollapsedScrollBehavior
 import org.breezyweather.ui.common.widgets.insets.FitStatusBarTopAppBar
 import org.breezyweather.ui.settings.preference.bottomInsetItem
+import org.breezyweather.ui.settings.preference.clickablePreferenceItem
 import org.breezyweather.ui.settings.preference.composables.PreferenceScreen
 import org.breezyweather.ui.settings.preference.composables.PreferenceViewWithCard
 import org.breezyweather.ui.settings.preference.composables.SwitchPreferenceView
@@ -60,6 +62,7 @@ fun NotificationsSettingsScreen(
     postNotificationPermissionEnsurer: (succeedCallback: () -> Unit) -> Unit,
     todayForecastEnabled: Boolean,
     tomorrowForecastEnabled: Boolean,
+    onNavigateToThresholdAlerts: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scrollBehavior = generateCollapsedScrollBehavior()
@@ -172,6 +175,24 @@ fun NotificationsSettingsScreen(
                 )
             }
             sectionFooterItem(R.string.settings_notifications_section_general)
+
+            largeSeparatorItem()
+
+            clickablePreferenceItem(R.string.personal_alerts_screen_title) { id ->
+                val activeCount = ThresholdAlertStore.getEnabledCount(context)
+                PreferenceViewWithCard(
+                    title = stringResource(id),
+                    iconId = R.drawable.ic_notifications,
+                    summary = if (activeCount > 0) {
+                        stringResource(R.string.personal_alerts_entry_summary_on, activeCount)
+                    } else {
+                        stringResource(R.string.personal_alerts_entry_summary_off)
+                    },
+                    isFirst = true,
+                    isLast = true,
+                    onClick = onNavigateToThresholdAlerts
+                )
+            }
 
             largeSeparatorItem()
 

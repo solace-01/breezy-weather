@@ -44,6 +44,7 @@ import org.breezyweather.common.utils.helpers.IntentHelper
 import org.breezyweather.common.utils.helpers.PermissionHelper
 import org.breezyweather.domain.settings.SettingsChangedMessage
 import org.breezyweather.domain.settings.SettingsManager
+import org.breezyweather.personal.alerts.ThresholdAlertsSettingsScreen
 import org.breezyweather.sources.RefreshHelper
 import org.breezyweather.sources.SourceManager
 import org.breezyweather.ui.settings.compose.AppearanceSettingsScreen
@@ -267,7 +268,18 @@ class SettingsActivity : BreezyActivity() {
                     hasNotificationPermission = hasNotificationPermission,
                     postNotificationPermissionEnsurer = { postNotificationPermission(it) },
                     todayForecastEnabled = remember { todayForecastEnabledState }.value,
-                    tomorrowForecastEnabled = remember { tomorrowForecastEnabledState }.value
+                    tomorrowForecastEnabled = remember { tomorrowForecastEnabledState }.value,
+                    onNavigateToThresholdAlerts = {
+                        navController.navigate(SettingsScreenRouter.ThresholdAlerts.route)
+                    }
+                )
+            }
+            composable(SettingsScreenRouter.ThresholdAlerts.route) {
+                ThresholdAlertsSettingsScreen(
+                    context = this@SettingsActivity,
+                    onNavigateBack = { onBack() },
+                    hasNotificationPermission = hasNotificationPermission,
+                    postNotificationPermissionEnsurer = { postNotificationPermission(it) }
                 )
             }
             composable(SettingsScreenRouter.Widgets.route) {

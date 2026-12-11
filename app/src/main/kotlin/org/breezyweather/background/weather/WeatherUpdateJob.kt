@@ -61,6 +61,7 @@ import org.breezyweather.common.source.RefreshError
 import org.breezyweather.common.source.WeatherResult
 import org.breezyweather.domain.location.model.getPlace
 import org.breezyweather.domain.settings.SettingsManager
+import org.breezyweather.personal.alerts.ThresholdAlertRunner
 import org.breezyweather.remoteviews.Notifications
 import org.breezyweather.remoteviews.presenters.MultiCityWidgetIMP
 import org.breezyweather.sources.RefreshHelper
@@ -87,6 +88,7 @@ class WeatherUpdateJob @AssistedInject constructor(
     private val locationRepository: LocationRepository,
     private val weatherRepository: WeatherRepository,
     private val updateChecker: AppUpdateChecker,
+    private val thresholdAlertRunner: ThresholdAlertRunner,
 ) : CoroutineWorker(context, workerParams) {
 
     private val notifier = WeatherUpdateNotifier(context)
@@ -190,7 +192,7 @@ class WeatherUpdateJob @AssistedInject constructor(
                 else -> locationRepository.getXLocations(1)
             }
 
-            locationList
+            val baseLocations = locationList
                 .map {
                     it.copy(
                         weather = weatherRepository.getWeatherByLocationId(it.formattedId)
@@ -203,7 +205,7 @@ class WeatherUpdateJob @AssistedInject constructor(
                         location.weather!!.base.refreshTime!!.getIsoFormattedDate(location) <
                         Date().getFormattedDate("yyyy-MM-dd")
                 }
-                .toMutableList()
+            thresholdAlertRunner.includeAlertEnabledLocations(baseLocations).toMutableList()
         }
     }
 
@@ -323,6 +325,11 @@ class WeatherUpdateJob @AssistedInject constructor(
                 )
                 Notifications.checkAndSendPrecipitation(applicationContext, location)
             }
+
+            // --- PERSONAL FORK HOOKUP ---
+            val updatedIds = newUpdates.flatMap { listOf(it.first.formattedId, it.second.formattedId) }.toSet()
+            thresholdAlertRunner.evaluateAndNotify(locationList.filter { it.formattedId in updatedIds })
+            // --- END PERSONAL FORK HOOKUP ---
 
             refreshHelper.broadcastDataIfNecessary(
                 context,
