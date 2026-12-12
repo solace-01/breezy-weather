@@ -1,5 +1,8 @@
 package org.breezyweather.sources.personal.panahon
 
+import android.content.Context
+import breezyweather.domain.location.model.Location
+import breezyweather.domain.source.SourceFeature
 import breezyweather.domain.weather.reference.WeatherCode
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
@@ -7,10 +10,17 @@ import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.mockk.mockk
 import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import org.breezyweather.common.source.WeatherSource.Companion.PRIORITY_HIGHEST
+import org.breezyweather.common.source.WeatherSource.Companion.PRIORITY_NONE
 import org.breezyweather.common.utils.ISO8601Utils
 import org.breezyweather.sources.personal.panahon.json.PanahonAtmoResponse
 import org.junit.jupiter.api.Test
+import retrofit2.adapter.rxjava3.RxJava3CallAdapterFactory
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import okhttp3.MediaType.Companion.toMediaType
 import java.util.TimeZone
 
 class PanahonAtmoConverterTest {
@@ -56,7 +66,9 @@ class PanahonAtmoConverterTest {
         daily shouldHaveSize 2
         daily[0].day?.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (31.2 plusOrMinus 0.05)
         daily[0].night?.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (25.0 plusOrMinus 0.05)
-        daily[0].day?.precipitation?.total?.inMillimeters.shouldNotBeNull() shouldBe (6.0 plusOrMinus 0.05)
+        daily[0].day?.precipitation?.total?.inMillimeters.shouldNotBeNull() shouldBe (1.8 plusOrMinus 0.05)
+        daily[0].night?.precipitation?.total?.inMillimeters.shouldNotBeNull() shouldBe (4.2 plusOrMinus 0.05)
+        daily[0].cloudCover.shouldBeNull()
     }
 
     @Test
@@ -153,8 +165,8 @@ class PanahonAtmoConverterTest {
         """.trimIndent()
 
         val manilaTz = TimeZone.getTimeZone("Asia/Manila")
-        // 2026-12-11 15:10 Asia/Manila == 2026-12-11T07:10:00Z
-        val nowMs = ISO8601Utils.parse("2026-12-11T07:10:00Z").time
+        // 2026-12-11 14:10 Asia/Manila == 2026-12-11T06:10:00Z (nearest slot is 14:15, all 3 sub-hourly points in 2h window)
+        val nowMs = ISO8601Utils.parse("2026-12-11T06:10:00Z").time
 
         val wrapper = PanahonAtmoConverter.convertDirectJson(directPayload, manilaTz, nowEpochMs = nowMs)
 
@@ -163,6 +175,7 @@ class PanahonAtmoConverterTest {
         hourly[0].weatherCode shouldBe WeatherCode.CLEAR
         hourly[0].weatherText shouldBe "Clear skies"
         hourly[0].temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (34.5 plusOrMinus 0.05)
+        hourly[0].temperature?.feelsLike?.inCelsius.shouldNotBeNull() shouldBe (34.5 plusOrMinus 0.05)
         hourly[0].precipitation?.total?.inMillimeters.shouldNotBeNull() shouldBe (0.0 plusOrMinus 0.01)
 
         hourly[1].weatherCode shouldBe WeatherCode.RAIN
@@ -171,12 +184,65 @@ class PanahonAtmoConverterTest {
         hourly[1].wind?.speed?.inMetersPerSecond.shouldNotBeNull() shouldBe (5.1 plusOrMinus 0.05)
 
         val current = wrapper.current.shouldNotBeNull()
-        current.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (32.1 plusOrMinus 0.05)
-        current.weatherCode shouldBe WeatherCode.RAIN
+        // Nearest raw 15-min slot is 14:15 (34.8 C, 4.2 m/s), not hourly 14:00 (34.5 C)
+        current.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (34.8 plusOrMinus 0.05)
+        current.wind?.speed?.inMetersPerSecond.shouldNotBeNull() shouldBe (4.2 plusOrMinus 0.05)
+
+        val minutely = wrapper.minutelyForecast.shouldNotBeNull()
+        minutely shouldHaveSize 3
+        minutely[0].minuteInterval shouldBe 15
+        minutely[1].precipitationIntensity?.inMillimeters.shouldNotBeNull() shouldBe (0.4 plusOrMinus 0.05)
+        minutely[2].precipitationIntensity?.inMillimeters.shouldNotBeNull() shouldBe (1.6 plusOrMinus 0.05)
 
         val daily = wrapper.dailyForecast.shouldNotBeNull()
         daily shouldHaveSize 1
         daily[0].day?.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (34.5 plusOrMinus 0.05)
+        daily[0].day?.temperature?.feelsLike?.inCelsius.shouldNotBeNull() shouldBe (34.5 plusOrMinus 0.05)
         daily[0].night?.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (26.2 plusOrMinus 0.05)
+        daily[0].cloudCover.shouldBeNull()
+    }
+
+    @Test
+    fun `exposes forecast current and minutely for PH and default global picker`() {
+        val service = PanahonAtmoService(
+            context = mockk<Context>(relaxed = true),
+            okHttpClient = OkHttpClient(),
+            jsonConverterFactory = json.asConverterFactory("application/json".toMediaType()),
+            callAdapterFactory = RxJava3CallAdapterFactory.create()
+        )
+
+        service.isConfigured shouldBe true
+        service.supportedFeatures.keys shouldBe setOf(
+            SourceFeature.FORECAST,
+            SourceFeature.CURRENT,
+            SourceFeature.MINUTELY
+        )
+
+        val stoTomas = Location(
+            city = "Sto. Tomas",
+            latitude = 14.11,
+            longitude = 121.14,
+            countryCode = "PH",
+            timeZone = TimeZone.getTimeZone("Asia/Manila")
+        )
+        service.isFeatureSupportedForLocation(stoTomas, SourceFeature.FORECAST) shouldBe true
+        service.isFeatureSupportedForLocation(stoTomas, SourceFeature.MINUTELY) shouldBe true
+        service.isFeatureSupportedForLocation(stoTomas, SourceFeature.ALERT) shouldBe false
+        service.getFeaturePriorityForLocation(stoTomas, SourceFeature.FORECAST) shouldBe PRIORITY_HIGHEST
+
+        // Global default weather source picker uses uninitialized Location()
+        val defaultLocation = Location()
+        service.isFeatureSupportedForLocation(defaultLocation, SourceFeature.FORECAST) shouldBe true
+        service.getFeaturePriorityForLocation(defaultLocation, SourceFeature.FORECAST) shouldBe PRIORITY_NONE
+
+        val tokyo = Location(
+            city = "Tokyo",
+            latitude = 35.6762,
+            longitude = 139.6503,
+            countryCode = "JP",
+            timeZone = TimeZone.getTimeZone("Asia/Tokyo")
+        )
+        service.isFeatureSupportedForLocation(tokyo, SourceFeature.FORECAST) shouldBe false
+        service.getFeaturePriorityForLocation(tokyo, SourceFeature.FORECAST) shouldBe PRIORITY_NONE
     }
 }

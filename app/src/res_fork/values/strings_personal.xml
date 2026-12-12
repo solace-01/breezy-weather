@@ -60,7 +60,9 @@
     <!-- Live AQI Stations Settings -->
     <string name="personal_live_aqi_waqi_token" translatable="false">WAQI / AQICN Token (Optional)</string>
     <string name="personal_live_aqi_openaq_key" translatable="false">OpenAQ v3 API Key (Optional)</string>
-    <string name="personal_live_aqi_iqair_key" translatable="false">IQAir AirVisual API Key (Optional)</string>
+    <string name="personal_live_aqi_iqair_key" translatable="false">IQAir AirVisual API Key (Free)</string>
+    <string name="personal_live_aqi_iqair_summary" translatable="false">Free Community key (no card): iqair.com/air-pollution-data-api</string>
+    <string name="personal_live_aqi_iqair_placeholder" translatable="false">Optional — free Community API key</string>
     <string name="personal_live_aqi_radius" translatable="false">Nearby Station Search Radius</string>
     <string-array name="personal_live_aqi_radius_values" translatable="false">
         <item>25</item>
@@ -93,6 +95,7 @@
     <string name="personal_live_aqi_provider_errors" translatable="false">No nearby stations within %1$d km (%2$s). Check Live AQI settings.</string>
     <string name="personal_live_aqi_no_station_short" translatable="false">No nearby station</string>
     <string name="personal_live_aqi_open_settings" translatable="false">Live AQI settings</string>
+    <string name="personal_live_aqi_add_iqair_cta" translatable="false">Add free IQAir API key in Live AQI settings</string>
     <string name="personal_live_aqi_error" translatable="false">Unable to fetch nearby live AQI right now.</string>
     <string name="personal_live_aqi_us_aqi_tag" translatable="false">US AQI %1$d</string>
     <string name="personal_live_aqi_pm25_tag" translatable="false">PM2.5 %1$.1f µg/m³</string>

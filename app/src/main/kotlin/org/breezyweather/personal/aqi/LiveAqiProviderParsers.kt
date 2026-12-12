@@ -465,6 +465,7 @@ object LiveAqiProviderParsers {
 
     @Serializable
     data class IqAirData(
+        val name: String? = null,
         val city: String? = null,
         val state: String? = null,
         val country: String? = null,
@@ -525,10 +526,11 @@ object LiveAqiProviderParsers {
             fallbackUsAqi = usAqi
         ) ?: return null
 
-        val stationName = listOfNotNull(
-            data.city?.takeIf { it.isNotBlank() },
-            data.state?.takeIf { it.isNotBlank() }
-        ).joinToString(", ").ifBlank { "IQAir Nearest City" }
+        val stationName = data.name?.takeIf { it.isNotBlank() }
+            ?: listOfNotNull(
+                data.city?.takeIf { it.isNotBlank() },
+                data.state?.takeIf { it.isNotBlank() }
+            ).joinToString(", ").ifBlank { "IQAir Nearest City" }
 
         return LiveAqiStationReading(
             provider = LiveAqiProvider.IQAIR,

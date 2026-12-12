@@ -104,8 +104,15 @@ class LiveAqiConfigSource @Inject constructor(
             ),
             EditTextPreference(
                 titleId = R.string.personal_live_aqi_iqair_key,
-                summary = ::maskedSummary,
+                summary = { c, content ->
+                    if (content.trim().isEmpty()) {
+                        c.getString(R.string.personal_live_aqi_iqair_summary)
+                    } else {
+                        "••••••••"
+                    }
+                },
                 content = iqAirApiKey,
+                placeholder = context.getString(R.string.personal_live_aqi_iqair_placeholder),
                 onValueChanged = { iqAirApiKey = it }
             ),
             ListPreference(

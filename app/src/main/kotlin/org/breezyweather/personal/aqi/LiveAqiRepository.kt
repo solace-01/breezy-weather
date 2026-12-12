@@ -316,15 +316,50 @@ class LiveAqiRepository @Inject constructor(
         longitude: Double,
         apiKey: String,
     ): List<LiveAqiStationReading> {
-        // Free Community API keys support `/v2/nearest_city` (NOT `/v2/nearest_station`).
-        val url = "https://api.airvisual.com/v2/nearest_city".toHttpUrl().newBuilder()
-            .addQueryParameter("lat", String.format(Locale.US, "%.4f", latitude))
-            .addQueryParameter("lon", String.format(Locale.US, "%.4f", longitude))
-            .addQueryParameter("key", apiKey)
-            .build()
-            .toString()
+        return fetchIqAirWithFallback(
+            fetchUrl = { url -> executeGet(url) },
+            latitude = latitude,
+            longitude = longitude,
+            apiKey = apiKey,
+            tryNearestStationFirst = false
+        )
+    }
 
-        val body = executeGet(url)
+    /**
+     * Fetches IQAir AirVisual live reading via `/v2/nearest_city` (supported by free Community
+     * API keys without a credit card). When [tryNearestStationFirst] is enabled, probes
+     * `/v2/nearest_station` and gracefully falls back to `/v2/nearest_city` on 403 / permission errors.
+     */
+    internal fun fetchIqAirWithFallback(
+        fetchUrl: (String) -> String,
+        latitude: Double,
+        longitude: Double,
+        apiKey: String,
+        tryNearestStationFirst: Boolean = false,
+    ): List<LiveAqiStationReading> {
+        if (tryNearestStationFirst) {
+            val stationUrl = buildIqAirUrl("https://api.airvisual.com/v2/nearest_station", latitude, longitude, apiKey)
+            val stationAttempt = runCatching { fetchUrl(stationUrl) }
+            val stationBody = stationAttempt.getOrNull()
+            if (stationBody != null) {
+                val parsedStation = LiveAqiProviderParsers.parseIqAirNearestCity(stationBody, latitude, longitude)
+                if (parsedStation != null) {
+                    return listOf(parsedStation)
+                }
+                val err = LiveAqiProviderParsers.extractIqAirError(stationBody)
+                if (err != null && !isIqAirPermissionError(err)) {
+                    throw IOException(err)
+                }
+            } else {
+                val msg = stationAttempt.exceptionOrNull()?.message.orEmpty()
+                if (!isIqAirPermissionError(msg)) {
+                    throw (stationAttempt.exceptionOrNull() ?: IOException("IQAir nearest_station failed"))
+                }
+            }
+        }
+
+        val cityUrl = buildIqAirUrl("https://api.airvisual.com/v2/nearest_city", latitude, longitude, apiKey)
+        val body = fetchUrl(cityUrl)
         val reading = LiveAqiProviderParsers.parseIqAirNearestCity(
             body,
             latitude,
@@ -336,6 +371,29 @@ class LiveAqiRepository @Inject constructor(
             }
         }
         return listOfNotNull(reading)
+    }
+
+    private fun buildIqAirUrl(
+        baseUrl: String,
+        latitude: Double,
+        longitude: Double,
+        apiKey: String,
+    ): String {
+        return baseUrl.toHttpUrl().newBuilder()
+            .addQueryParameter("lat", String.format(Locale.US, "%.4f", latitude))
+            .addQueryParameter("lon", String.format(Locale.US, "%.4f", longitude))
+            .addQueryParameter("key", apiKey)
+            .build()
+            .toString()
+    }
+
+    private fun isIqAirPermissionError(message: String): Boolean {
+        val lower = message.lowercase(Locale.US)
+        return "403" in lower ||
+            "permission" in lower ||
+            "feature_not_available" in lower ||
+            "forbidden" in lower ||
+            "unauthorized" in lower
     }
 
     private fun executeGet(url: String, headers: Map<String, String> = emptyMap()): String {

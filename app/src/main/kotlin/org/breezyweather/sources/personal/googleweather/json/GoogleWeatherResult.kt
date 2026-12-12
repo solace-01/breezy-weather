@@ -90,8 +90,16 @@ data class GoogleVisibility(
 )
 
 @Serializable
+data class GoogleIceThickness(
+    val thickness: Double? = null,
+    val unit: String? = null,
+)
+
+@Serializable
 data class GoogleSunEvents(
+    @JsonNames("sunriseTime", "sunRiseTime")
     val sunriseTime: String? = null,
+    @JsonNames("sunsetTime", "sunSetTime")
     val sunsetTime: String? = null,
 )
 
@@ -105,9 +113,12 @@ data class GoogleCurrentConditionsResponse(
     val feelsLikeTemperature: GoogleTemperature? = null,
     val dewPoint: GoogleTemperature? = null,
     val heatIndex: GoogleTemperature? = null,
+    val windChill: GoogleTemperature? = null,
+    val wetBulbTemperature: GoogleTemperature? = null,
     val relativeHumidity: Double? = null,
     val uvIndex: Double? = null,
     val precipitation: GooglePrecipitation? = null,
+    val iceThickness: GoogleIceThickness? = null,
     val thunderstormProbability: Double? = null,
     val airPressure: GoogleAirPressure? = null,
     val wind: GoogleWind? = null,
@@ -131,9 +142,12 @@ data class GoogleForecastHour(
     val feelsLikeTemperature: GoogleTemperature? = null,
     val dewPoint: GoogleTemperature? = null,
     val heatIndex: GoogleTemperature? = null,
+    val windChill: GoogleTemperature? = null,
+    val wetBulbTemperature: GoogleTemperature? = null,
     val relativeHumidity: Double? = null,
     val uvIndex: Double? = null,
     val precipitation: GooglePrecipitation? = null,
+    val iceThickness: GoogleIceThickness? = null,
     val thunderstormProbability: Double? = null,
     val airPressure: GoogleAirPressure? = null,
     val wind: GoogleWind? = null,
@@ -153,6 +167,7 @@ data class GoogleHalfDayForecast(
     val relativeHumidity: Double? = null,
     val uvIndex: Double? = null,
     val precipitation: GooglePrecipitation? = null,
+    val iceThickness: GoogleIceThickness? = null,
     val thunderstormProbability: Double? = null,
     val wind: GoogleWind? = null,
     val cloudCover: Double? = null,
@@ -164,12 +179,14 @@ data class GoogleForecastDay(
     val displayDate: GoogleDisplayDate? = null,
     val daytimeForecast: GoogleHalfDayForecast? = null,
     val nighttimeForecast: GoogleHalfDayForecast? = null,
+    val fullDayForecast: GoogleHalfDayForecast? = null,
     val maxTemperature: GoogleTemperature? = null,
     val minTemperature: GoogleTemperature? = null,
     @JsonNames("maxFeelsLikeTemperature", "feelsLikeMaxTemperature")
     val maxFeelsLikeTemperature: GoogleTemperature? = null,
     @JsonNames("minFeelsLikeTemperature", "feelsLikeMinTemperature")
     val minFeelsLikeTemperature: GoogleTemperature? = null,
+    val maxHeatIndex: GoogleTemperature? = null,
     val sunEvents: GoogleSunEvents? = null,
 )
 
@@ -183,5 +200,37 @@ data class GoogleMinutelyForecastResponse(
 data class GoogleForecastMinute(
     val interval: GoogleInterval? = null,
     val precipitation: GooglePrecipitation? = null,
+    @JsonNames("precipitationRate", "precipitationIntensity")
     val precipitationRate: GoogleQpf? = null,
+    val precipitationQuantity: GoogleQpf? = null,
+)
+
+@Serializable
+data class GoogleAlertDataSource(
+    val name: String? = null,
+    val authority: String? = null,
+)
+
+@Serializable
+data class GooglePublicAlert(
+    val alertId: String? = null,
+    val alertTitle: GoogleLocalizedText? = null,
+    val eventType: String? = null,
+    val areaName: String? = null,
+    val severity: String? = null,
+    val urgency: String? = null,
+    val certainty: String? = null,
+    val startTime: String? = null,
+    val expirationTime: String? = null,
+    val description: String? = null,
+    val instruction: String? = null,
+    val publisher: String? = null,
+    val dataSource: GoogleAlertDataSource? = null,
+)
+
+@Serializable
+data class GooglePublicAlertsResponse(
+    val weatherAlerts: List<GooglePublicAlert>? = null,
+    val nextPageToken: String? = null,
+    val regionCode: String? = null,
 )

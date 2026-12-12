@@ -26,6 +26,8 @@ data class PanahonAtmoHourly(
     val timeIso: String? = null,
     @JsonNames("temp", "temperature")
     val tempC: Double? = null,
+    @JsonNames("feelsLike", "heatIndex", "heat_index", "apparentTemperature")
+    val feelsLikeC: Double? = null,
     @JsonNames("dewPoint")
     val dewPointC: Double? = null,
     val dpt: Double? = null,
@@ -37,10 +39,20 @@ data class PanahonAtmoHourly(
     val rainProbPct: Double? = null,
     @JsonNames("windSpeed")
     val windSpeedMs: Double? = null,
+    @JsonNames("windGust", "wind_gust", "gust")
+    val windGustMs: Double? = null,
     @JsonNames("windDirection", "windDeg")
     val windDirDeg: Double? = null,
     val ugrd: Double? = null,
     val vgrd: Double? = null,
+    @JsonNames("pressure", "pressureHpa", "mslp")
+    val pressureHpa: Double? = null,
+    @JsonNames("uv", "uvIndex", "uv_index")
+    val uvIndex: Double? = null,
+    @JsonNames("cloudCover", "cloud_cover", "clouds")
+    val cloudCoverPct: Double? = null,
+    @JsonNames("visibility", "visibilityKm")
+    val visibilityKm: Double? = null,
     val icon: String? = null,
     @JsonNames("condition", "weatherText", "description")
     val conditionText: String? = null,

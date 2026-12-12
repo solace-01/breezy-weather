@@ -5,6 +5,7 @@ import org.breezyweather.sources.personal.googleweather.json.GoogleCurrentCondit
 import org.breezyweather.sources.personal.googleweather.json.GoogleDailyForecastResponse
 import org.breezyweather.sources.personal.googleweather.json.GoogleHourlyForecastResponse
 import org.breezyweather.sources.personal.googleweather.json.GoogleMinutelyForecastResponse
+import org.breezyweather.sources.personal.googleweather.json.GooglePublicAlertsResponse
 import retrofit2.http.GET
 import retrofit2.http.Query
 
@@ -53,4 +54,13 @@ interface GoogleWeatherPersonalApi {
         @Query("unitsSystem") unitsSystem: String = "METRIC",
         @Query("languageCode") languageCode: String = "en",
     ): Observable<GoogleMinutelyForecastResponse>
+
+    @GET("publicAlerts:lookup")
+    fun getPublicAlerts(
+        @Query("key") apiKey: String,
+        @Query("location.latitude") latitude: Double,
+        @Query("location.longitude") longitude: Double,
+        @Query("languageCode") languageCode: String = "en",
+        @Query("pageSize") pageSize: Int = 20,
+    ): Observable<GooglePublicAlertsResponse>
 }

@@ -62,6 +62,7 @@ import org.breezyweather.domain.weather.model.getColor
 import org.breezyweather.domain.weather.model.getConcentration
 import org.breezyweather.domain.weather.model.getIndex
 import org.breezyweather.domain.weather.model.getName
+import org.breezyweather.personal.alerts.UsAqiCalculator
 import org.breezyweather.personal.aqi.LiveAqiConfigSource
 import org.breezyweather.personal.aqi.LiveAqiEntryPoint
 import org.breezyweather.personal.aqi.LiveAqiSnapshot
@@ -245,10 +246,45 @@ fun LiveAqiComparisonSection(
                                 location = location
                             )
                         }
+
+                        if (configSource.getIqAirKeyOrDefault().isBlank()) {
+                            TextButtonRow(
+                                text = stringResource(R.string.personal_live_aqi_add_iqair_cta),
+                                onClick = { openLiveAqiSettings(context) }
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TextButtonRow(
+    text: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Settings,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary
+        )
     }
 }
 
@@ -515,7 +551,7 @@ private fun ExpandableNearbyStations(
     location: Location,
 ) {
     val context = LocalContext.current
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(true) }
 
     HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
     Row(
@@ -574,6 +610,9 @@ private fun ExpandableNearbyStations(
                         val subParts = buildList {
                             add(String.format(Locale.US, "%.1f km", station.distanceKm))
                             formatObservedTime(context, station.observedAtEpochMs, location)?.let { add(it) }
+                            UsAqiCalculator.fromLiveStation(station)?.let { usAqi ->
+                                add(stringResource(R.string.personal_live_aqi_us_aqi_tag, usAqi))
+                            }
                             station.pm25UgM3?.let {
                                 add(stringResource(R.string.personal_live_aqi_pm25_tag, it))
                             }

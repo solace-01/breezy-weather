@@ -2,9 +2,12 @@ package org.breezyweather.sources.personal.panahon
 
 import breezyweather.domain.weather.model.DailyCloudCover
 import breezyweather.domain.weather.model.DailyDewPoint
+import breezyweather.domain.weather.model.DailyPressure
 import breezyweather.domain.weather.model.DailyRelativeHumidity
+import breezyweather.domain.weather.model.Minutely
 import breezyweather.domain.weather.model.Precipitation
 import breezyweather.domain.weather.model.PrecipitationProbability
+import breezyweather.domain.weather.model.UV
 import breezyweather.domain.weather.model.Wind
 import breezyweather.domain.weather.reference.WeatherCode
 import breezyweather.domain.weather.wrappers.CurrentWrapper
@@ -24,7 +27,9 @@ import kotlinx.serialization.json.doubleOrNull
 import org.breezyweather.common.utils.ISO8601Utils
 import org.breezyweather.sources.personal.panahon.json.PanahonAtmoHourly
 import org.breezyweather.sources.personal.panahon.json.PanahonAtmoResponse
+import org.breezyweather.unit.distance.Distance.Companion.kilometers
 import org.breezyweather.unit.precipitation.Precipitation.Companion.millimeters
+import org.breezyweather.unit.pressure.Pressure.Companion.hectopascals
 import org.breezyweather.unit.ratio.Ratio.Companion.percent
 import org.breezyweather.unit.speed.Speed.Companion.metersPerSecond
 import org.breezyweather.unit.temperature.Temperature.Companion.celsius
@@ -98,19 +103,29 @@ object PanahonAtmoConverter {
         val dataObj = dataElement as? JsonObject
             ?: throw IOException("PANaHON JSON missing data object")
 
-        val hourlyList = parseColumnarData(dataObj)
-        if (hourlyList.isEmpty()) {
+        val parsed = parseColumnarData(dataObj, nowEpochMs)
+        if (parsed.hourly.isEmpty()) {
             throw IOException("PANaHON returned empty hourly forecast")
         }
 
         return WeatherWrapper(
-            dailyForecast = buildDailyList(hourlyList, timeZone),
-            hourlyForecast = hourlyList,
-            current = buildCurrent(hourlyList, nowEpochMs)
+            dailyForecast = buildDailyList(parsed.hourly, timeZone),
+            hourlyForecast = parsed.hourly,
+            current = parsed.subHourlyCurrent ?: buildCurrent(parsed.hourly, nowEpochMs),
+            minutelyForecast = parsed.minutely
         )
     }
 
-    private fun parseColumnarData(dataObj: JsonObject): List<HourlyWrapper> {
+    private data class ColumnarParsed(
+        val hourly: List<HourlyWrapper>,
+        val subHourlyCurrent: CurrentWrapper?,
+        val minutely: List<Minutely>,
+    )
+
+    private fun parseColumnarData(
+        dataObj: JsonObject,
+        nowEpochMs: Long,
+    ): ColumnarParsed {
         data class MutableSlot(
             val date: Date,
             var tempC: Double? = null,
@@ -119,18 +134,25 @@ object PanahonAtmoConverter {
             var rhPct: Double? = null,
             var rainMm: Double? = null,
             var windSpeedMs: Double? = null,
+            var windGustMs: Double? = null,
             var windDirDeg: Double? = null,
+            var pressureHpa: Double? = null,
+            var uvIndex: Double? = null,
+            var cloudCoverPct: Double? = null,
+            var visibilityKm: Double? = null,
             var icon: String? = null,
         )
 
         val slotsByHourMs = LinkedHashMap<Long, MutableSlot>()
+        val rawSlotsByMs = LinkedHashMap<Long, MutableSlot>()
+        val rawRainByMs = LinkedHashMap<Long, Double>()
         val exactHourRainByHourMs = HashMap<Long, Double>()
         val subHourMaxRainByHourMs = HashMap<Long, Double>()
         val exactHourSlotTimeSet = HashSet<Long>()
 
         fun forEachEntry(
             keys: List<String>,
-            consumer: (hourEpochMs: Long, isExactHour: Boolean, value: JsonElement) -> Unit,
+            consumer: (rawMs: Long, hourEpochMs: Long, isExactHour: Boolean, value: JsonElement) -> Unit,
         ) {
             val arr = keys.firstNotNullOfOrNull { dataObj[it] as? JsonArray } ?: return
             for (elem in arr) {
@@ -142,46 +164,54 @@ object PanahonAtmoConverter {
                 val isExactHour = (rawMs % 3_600_000L) == 0L
                 val value = obj["value"] ?: continue
                 slotsByHourMs.getOrPut(hourMs) { MutableSlot(Date(hourMs)) }
-                consumer(hourMs, isExactHour, value)
+                rawSlotsByMs.getOrPut(rawMs) { MutableSlot(Date(rawMs)) }
+                consumer(rawMs, hourMs, isExactHour, value)
             }
         }
 
-        forEachEntry(listOf("temperature", "temp", "air_temperature")) { hourMs, isExact, value ->
+        forEachEntry(listOf("temperature", "temp", "air_temperature")) { rawMs, hourMs, isExact, value ->
             val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() } ?: return@forEachEntry
+            rawSlotsByMs[rawMs]?.tempC = d
             val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
             if (isExact || slot.tempC == null) {
                 slot.tempC = d
             }
         }
 
-        forEachEntry(listOf("heat_index", "apparent_temperature")) { hourMs, isExact, value ->
+        forEachEntry(listOf("heat_index", "apparent_temperature")) { rawMs, hourMs, isExact, value ->
             val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() } ?: return@forEachEntry
+            rawSlotsByMs[rawMs]?.heatIndexC = d
             val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
             if (isExact || slot.heatIndexC == null) {
                 slot.heatIndexC = d
             }
         }
 
-        forEachEntry(listOf("dew_point", "dpt")) { hourMs, isExact, value ->
-            val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() } ?: return@forEachEntry
+        forEachEntry(listOf("dew_point", "dpt")) { rawMs, hourMs, isExact, value ->
+            val raw = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() } ?: return@forEachEntry
+            val d = if (raw > 150.0) raw - 273.15 else raw
+            rawSlotsByMs[rawMs]?.dewPointC = d
             val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
             if (isExact || slot.dewPointC == null) {
-                slot.dewPointC = if (d > 150.0) d - 273.15 else d
+                slot.dewPointC = d
             }
         }
 
-        forEachEntry(listOf("relative_humidity", "rh")) { hourMs, isExact, value ->
+        forEachEntry(listOf("relative_humidity", "rh")) { rawMs, hourMs, isExact, value ->
             val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)
                 ?: return@forEachEntry
+            rawSlotsByMs[rawMs]?.rhPct = d
             val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
             if (isExact || slot.rhPct == null) {
                 slot.rhPct = d
             }
         }
 
-        forEachEntry(listOf("accumulated_rain_1h", "rain", "precipitation")) { hourMs, isExact, value ->
+        forEachEntry(listOf("accumulated_rain_1h", "rain", "precipitation")) { rawMs, hourMs, isExact, value ->
             val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() }?.coerceAtLeast(0.0)
                 ?: return@forEachEntry
+            rawSlotsByMs[rawMs]?.rainMm = d
+            rawRainByMs[rawMs] = d
             if (isExact) {
                 exactHourRainByHourMs[hourMs] = d
                 exactHourSlotTimeSet.add(hourMs)
@@ -193,35 +223,90 @@ object PanahonAtmoConverter {
             }
         }
 
-        forEachEntry(listOf("wind_speed", "windSpeed")) { hourMs, isExact, value ->
+        forEachEntry(listOf("wind_speed", "windSpeed")) { rawMs, hourMs, isExact, value ->
             val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() && it >= 0.0 }
                 ?: return@forEachEntry
+            rawSlotsByMs[rawMs]?.windSpeedMs = d
             val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
             if (isExact || slot.windSpeedMs == null) {
                 slot.windSpeedMs = d
             }
         }
 
-        forEachEntry(listOf("wind_direction", "windDirection")) { hourMs, isExact, value ->
+        forEachEntry(listOf("wind_gust", "windGust", "gust")) { rawMs, hourMs, isExact, value ->
+            val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() && it >= 0.0 }
+                ?: return@forEachEntry
+            rawSlotsByMs[rawMs]?.windGustMs = d
+            val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
+            if (isExact || slot.windGustMs == null) {
+                slot.windGustMs = d
+            }
+        }
+
+        forEachEntry(listOf("wind_direction", "windDirection")) { rawMs, hourMs, isExact, value ->
             val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() }
                 ?.let { ((it % 360.0) + 360.0) % 360.0 }
                 ?: return@forEachEntry
+            rawSlotsByMs[rawMs]?.windDirDeg = d
             val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
             if (isExact || slot.windDirDeg == null) {
                 slot.windDirDeg = d
             }
         }
 
-        forEachEntry(listOf("icon")) { hourMs, isExact, value ->
+        forEachEntry(listOf("pressure", "mslp", "surface_pressure")) { rawMs, hourMs, isExact, value ->
+            val raw = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() && it > 0.0 }
+                ?: return@forEachEntry
+            val hpa = if (raw > 2000.0) raw / 100.0 else raw
+            rawSlotsByMs[rawMs]?.pressureHpa = hpa
+            val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
+            if (isExact || slot.pressureHpa == null) {
+                slot.pressureHpa = hpa
+            }
+        }
+
+        forEachEntry(listOf("uv_index", "uv")) { rawMs, hourMs, isExact, value ->
+            val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() && it >= 0.0 }
+                ?: return@forEachEntry
+            rawSlotsByMs[rawMs]?.uvIndex = d
+            val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
+            if (isExact || slot.uvIndex == null) {
+                slot.uvIndex = d
+            }
+        }
+
+        forEachEntry(listOf("cloud_cover", "clouds")) { rawMs, hourMs, isExact, value ->
+            val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)
+                ?: return@forEachEntry
+            rawSlotsByMs[rawMs]?.cloudCoverPct = d
+            val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
+            if (isExact || slot.cloudCoverPct == null) {
+                slot.cloudCoverPct = d
+            }
+        }
+
+        forEachEntry(listOf("visibility")) { rawMs, hourMs, isExact, value ->
+            val raw = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() && it >= 0.0 }
+                ?: return@forEachEntry
+            val km = if (raw > 200.0) raw / 1000.0 else raw
+            rawSlotsByMs[rawMs]?.visibilityKm = km
+            val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
+            if (isExact || slot.visibilityKm == null) {
+                slot.visibilityKm = km
+            }
+        }
+
+        forEachEntry(listOf("icon")) { rawMs, hourMs, isExact, value ->
             val raw = (value as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
                 ?: return@forEachEntry
+            rawSlotsByMs[rawMs]?.icon = raw
             val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
             if (isExact || slot.icon == null) {
                 slot.icon = raw
             }
         }
 
-        return slotsByHourMs.entries
+        val hourlyList = slotsByHourMs.entries
             .sortedBy { it.key }
             .mapNotNull { (hourMs, slot) ->
                 val rainMm = if (hourMs in exactHourSlotTimeSet) {
@@ -233,10 +318,11 @@ object PanahonAtmoConverter {
                 val feelsLikeTemp = slot.heatIndexC
                 val weatherCode = mapWeatherCode(slot.icon, null, rainMm)
                 val weatherText = defaultTextFromIcon(slot.icon)
-                val wind = if (slot.windSpeedMs != null || slot.windDirDeg != null) {
+                val wind = if (slot.windSpeedMs != null || slot.windGustMs != null || slot.windDirDeg != null) {
                     Wind(
                         degree = slot.windDirDeg,
-                        speed = slot.windSpeedMs?.metersPerSecond
+                        speed = slot.windSpeedMs?.metersPerSecond,
+                        gusts = slot.windGustMs?.metersPerSecond
                     )
                 } else {
                     null
@@ -263,10 +349,112 @@ object PanahonAtmoConverter {
                         )
                     },
                     wind = wind,
+                    uV = slot.uvIndex?.let { UV(index = it) },
                     relativeHumidity = slot.rhPct?.percent,
-                    dewPoint = slot.dewPointC?.celsius
+                    dewPoint = slot.dewPointC?.celsius,
+                    pressure = slot.pressureHpa?.hectopascals,
+                    cloudCover = slot.cloudCoverPct?.percent,
+                    visibility = slot.visibilityKm?.kilometers
                 )
             }
+
+        val subHourlyCurrent = rawSlotsByMs.entries
+            .minByOrNull { abs(it.key - nowEpochMs) }
+            ?.takeIf { abs(it.key - nowEpochMs) <= 90L * 60_000L }
+            ?.value
+            ?.let { slot ->
+                val airTemp = slot.tempC ?: slot.heatIndexC
+                val weatherCode = mapWeatherCode(slot.icon, null, slot.rainMm)
+                val weatherText = defaultTextFromIcon(slot.icon)
+                val wind = if (slot.windSpeedMs != null || slot.windGustMs != null || slot.windDirDeg != null) {
+                    Wind(
+                        degree = slot.windDirDeg,
+                        speed = slot.windSpeedMs?.metersPerSecond,
+                        gusts = slot.windGustMs?.metersPerSecond
+                    )
+                } else {
+                    null
+                }
+                if (airTemp == null && wind == null && weatherCode == null) {
+                    null
+                } else {
+                    CurrentWrapper(
+                        weatherText = weatherText,
+                        weatherCode = weatherCode,
+                        temperature = airTemp?.let {
+                            TemperatureWrapper(
+                                temperature = it.celsius,
+                                feelsLike = slot.heatIndexC?.celsius
+                            )
+                        },
+                        wind = wind,
+                        uV = slot.uvIndex?.let { UV(index = it) },
+                        relativeHumidity = slot.rhPct?.percent,
+                        dewPoint = slot.dewPointC?.celsius,
+                        pressure = slot.pressureHpa?.hectopascals,
+                        cloudCover = slot.cloudCoverPct?.percent,
+                        visibility = slot.visibilityKm?.kilometers
+                    )
+                }
+            }
+
+        val minutely = buildMinutelyFromRawRain(rawRainByMs, nowEpochMs)
+        return ColumnarParsed(
+            hourly = hourlyList,
+            subHourlyCurrent = subHourlyCurrent,
+            minutely = minutely
+        )
+    }
+
+    private fun buildMinutelyFromRawRain(
+        rawRainByMs: Map<Long, Double>,
+        nowEpochMs: Long,
+    ): List<Minutely> {
+        if (rawRainByMs.size < 2) return emptyList()
+        val sorted = rawRainByMs.entries.sortedBy { it.key }
+
+        // Only emit Minutely when sub-hourly (<60 min) cadence is present (e.g., Atmo AI 15-min).
+        val subHourlyIndices = sorted.indices.filter { idx ->
+            val nextDiffMin = if (idx < sorted.lastIndex) {
+                ((sorted[idx + 1].key - sorted[idx].key) / 60_000L).toInt()
+            } else {
+                Int.MAX_VALUE
+            }
+            val prevDiffMin = if (idx > 0) {
+                ((sorted[idx].key - sorted[idx - 1].key) / 60_000L).toInt()
+            } else {
+                Int.MAX_VALUE
+            }
+            nextDiffMin in 1..59 || prevDiffMin in 1..59
+        }
+        if (subHourlyIndices.isEmpty()) return emptyList()
+
+        val windowStartMs = nowEpochMs - 15L * 60_000L
+        val windowEndMs = nowEpochMs + 120L * 60_000L
+        return subHourlyIndices.mapNotNull { idx ->
+            val (ts, rainMm) = sorted[idx]
+            if (ts !in windowStartMs..windowEndMs) return@mapNotNull null
+            val nextDiff = if (idx < sorted.lastIndex) {
+                ((sorted[idx + 1].key - ts) / 60_000L).toInt()
+            } else {
+                0
+            }
+            val prevDiff = if (idx > 0) {
+                ((ts - sorted[idx - 1].key) / 60_000L).toInt()
+            } else {
+                0
+            }
+            val stepMin = when {
+                nextDiff in 1..59 -> nextDiff
+                prevDiff in 1..59 -> prevDiff
+                else -> 15
+            }
+            Minutely(
+                date = Date(ts),
+                minuteInterval = stepMin,
+                precipitationIntensity = rainMm.millimeters
+            )
+        }
     }
 
     internal fun parseManilaDateTime(raw: String?): Date? {
@@ -294,6 +482,14 @@ object PanahonAtmoConverter {
         val rainMm = item.rainMm?.takeIf { it.isFinite() }?.coerceAtLeast(0.0)
         val rainProbPct = item.rainProbPct?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)
         val rhPct = item.rhPct?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)
+        val airTemp = item.tempC?.takeIf { it.isFinite() } ?: item.feelsLikeC?.takeIf { it.isFinite() }
+        val feelsLike = item.feelsLikeC?.takeIf { it.isFinite() }
+        val pressureHpa = item.pressureHpa?.takeIf { it.isFinite() && it > 0.0 }
+            ?.let { if (it > 2000.0) it / 100.0 else it }
+        val uvIndex = item.uvIndex?.takeIf { it.isFinite() && it >= 0.0 }
+        val cloudCoverPct = item.cloudCoverPct?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)
+        val visibilityKm = item.visibilityKm?.takeIf { it.isFinite() && it >= 0.0 }
+            ?.let { if (it > 200.0) it / 1000.0 else it }
         val weatherCode = mapWeatherCode(item.icon, item.conditionText, rainMm)
         val weatherText = item.conditionText?.takeIf { it.isNotBlank() }
             ?: defaultTextFromIcon(item.icon)
@@ -302,8 +498,11 @@ object PanahonAtmoConverter {
             date = date,
             weatherText = weatherText,
             weatherCode = weatherCode,
-            temperature = item.tempC?.takeIf { it.isFinite() }?.let {
-                TemperatureWrapper(temperature = it.celsius)
+            temperature = airTemp?.let {
+                TemperatureWrapper(
+                    temperature = it.celsius,
+                    feelsLike = feelsLike?.celsius
+                )
             },
             precipitation = rainMm?.let {
                 Precipitation(
@@ -315,8 +514,12 @@ object PanahonAtmoConverter {
                 PrecipitationProbability(total = it.percent)
             },
             wind = wind,
+            uV = uvIndex?.let { UV(index = it) },
             relativeHumidity = rhPct?.percent,
-            dewPoint = dewPointC?.celsius
+            dewPoint = dewPointC?.celsius,
+            pressure = pressureHpa?.hectopascals,
+            cloudCover = cloudCoverPct?.percent,
+            visibility = visibilityKm?.kilometers
         )
     }
 
@@ -329,6 +532,7 @@ object PanahonAtmoConverter {
 
     private fun resolveWind(item: PanahonAtmoHourly): Wind? {
         val directSpeed = item.windSpeedMs?.takeIf { it.isFinite() && it >= 0.0 }
+        val directGust = item.windGustMs?.takeIf { it.isFinite() && it >= 0.0 }
         val directDir = item.windDirDeg?.takeIf { it.isFinite() }?.let { ((it % 360.0) + 360.0) % 360.0 }
         val u = item.ugrd?.takeIf { it.isFinite() }
         val v = item.vgrd?.takeIf { it.isFinite() }
@@ -345,10 +549,11 @@ object PanahonAtmoConverter {
             null
         }
 
-        if (speed == null && direction == null) return null
+        if (speed == null && directGust == null && direction == null) return null
         return Wind(
             degree = direction,
-            speed = speed?.metersPerSecond
+            speed = speed?.metersPerSecond,
+            gusts = directGust?.metersPerSecond
         )
     }
 
@@ -366,8 +571,12 @@ object PanahonAtmoConverter {
             weatherCode = selected.weatherCode,
             temperature = selected.temperature,
             wind = selected.wind,
+            uV = selected.uV,
             relativeHumidity = selected.relativeHumidity,
-            dewPoint = selected.dewPoint
+            dewPoint = selected.dewPoint,
+            pressure = selected.pressure,
+            cloudCover = selected.cloudCover,
+            visibility = selected.visibility
         )
     }
 
@@ -383,17 +592,28 @@ object PanahonAtmoConverter {
 
         return grouped.entries.mapNotNull { (dayKey, hours) ->
             val dayDate = parseLocalMidnight(dayKey, timeZone) ?: return@mapNotNull null
-            val dayHours = hours.filter { isDaytimeHour(it.date, timeZone) }.ifEmpty { hours }
-            val nightHours = hours.filter { !isDaytimeHour(it.date, timeZone) }.ifEmpty { hours }
+            val actualDayHours = hours.filter { isDaytimeHour(it.date, timeZone) }
+            val actualNightHours = hours.filter { !isDaytimeHour(it.date, timeZone) }
+            val dayHours = actualDayHours.ifEmpty { hours }
+            val nightHours = actualNightHours.ifEmpty { hours }
 
             val temps = hours.mapNotNull { it.temperature?.temperature?.inCelsius }
             val maxTemp = temps.maxOrNull()
             val minTemp = temps.minOrNull()
 
-            val totalRainMm = hours.mapNotNull { it.precipitation?.total?.inMillimeters }
+            val feelsLikes = hours.mapNotNull { it.temperature?.feelsLike?.inCelsius }
+            val maxFeelsLike = feelsLikes.maxOrNull()
+            val minFeelsLike = feelsLikes.minOrNull()
+
+            val dayRainMm = actualDayHours.mapNotNull { it.precipitation?.total?.inMillimeters }
                 .takeIf { it.isNotEmpty() }
                 ?.sum()
-            val maxRainProb = hours.mapNotNull { it.precipitationProbability?.total?.inPercent }
+            val nightRainMm = actualNightHours.mapNotNull { it.precipitation?.total?.inMillimeters }
+                .takeIf { it.isNotEmpty() }
+                ?.sum()
+            val dayMaxRainProb = actualDayHours.mapNotNull { it.precipitationProbability?.total?.inPercent }
+                .maxOrNull()
+            val nightMaxRainProb = actualNightHours.mapNotNull { it.precipitationProbability?.total?.inPercent }
                 .maxOrNull()
 
             val dayMaxWind = dayHours.mapNotNull { it.wind }
@@ -414,17 +634,32 @@ object PanahonAtmoConverter {
             val avgDewPoint = hours.mapNotNull { it.dewPoint?.inCelsius }
                 .takeIf { it.isNotEmpty() }
                 ?.average()
+            val avgPressure = hours.mapNotNull { it.pressure?.inHectopascals }
+                .takeIf { it.isNotEmpty() }
+                ?.average()
+            val avgCloudCover = hours.mapNotNull { it.cloudCover?.inPercent }
+                .takeIf { it.isNotEmpty() }
+                ?.average()
+            val maxUv = hours.mapNotNull { it.uV?.index }
+                .maxOrNull()
 
             DailyWrapper(
                 date = dayDate,
                 day = HalfDayWrapper(
                     weatherText = dayText,
                     weatherCode = dayDominantCode,
-                    temperature = maxTemp?.let { TemperatureWrapper(temperature = it.celsius) },
-                    precipitation = totalRainMm?.let {
+                    temperature = if (maxTemp != null || maxFeelsLike != null) {
+                        TemperatureWrapper(
+                            temperature = maxTemp?.celsius,
+                            feelsLike = maxFeelsLike?.celsius
+                        )
+                    } else {
+                        null
+                    },
+                    precipitation = dayRainMm?.let {
                         Precipitation(total = it.millimeters, rain = it.millimeters)
                     },
-                    precipitationProbability = maxRainProb?.let {
+                    precipitationProbability = dayMaxRainProb?.let {
                         PrecipitationProbability(total = it.percent)
                     },
                     wind = dayMaxWind
@@ -432,14 +667,27 @@ object PanahonAtmoConverter {
                 night = HalfDayWrapper(
                     weatherText = nightText,
                     weatherCode = nightDominantCode,
-                    temperature = minTemp?.let { TemperatureWrapper(temperature = it.celsius) },
-                    precipitation = null,
-                    precipitationProbability = null,
+                    temperature = if (minTemp != null || minFeelsLike != null) {
+                        TemperatureWrapper(
+                            temperature = minTemp?.celsius,
+                            feelsLike = minFeelsLike?.celsius
+                        )
+                    } else {
+                        null
+                    },
+                    precipitation = nightRainMm?.let {
+                        Precipitation(total = it.millimeters, rain = it.millimeters)
+                    },
+                    precipitationProbability = nightMaxRainProb?.let {
+                        PrecipitationProbability(total = it.percent)
+                    },
                     wind = nightMaxWind
                 ),
+                uV = maxUv?.let { UV(index = it) },
                 relativeHumidity = avgHumidity?.let { DailyRelativeHumidity(average = it.percent) },
                 dewPoint = avgDewPoint?.let { DailyDewPoint(average = it.celsius) },
-                cloudCover = DailyCloudCover()
+                pressure = avgPressure?.let { DailyPressure(average = it.hectopascals) },
+                cloudCover = avgCloudCover?.let { DailyCloudCover(average = it.percent) }
             )
         }
     }

@@ -23,9 +23,11 @@ import org.breezyweather.sources.personal.googleweather.json.GoogleCurrentCondit
 import org.breezyweather.sources.personal.googleweather.json.GoogleDailyForecastResponse
 import org.breezyweather.sources.personal.googleweather.json.GoogleForecastHour
 import org.breezyweather.sources.personal.googleweather.json.GoogleMinutelyForecastResponse
+import org.breezyweather.sources.personal.googleweather.json.GooglePublicAlertsResponse
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Named
 
@@ -49,7 +51,8 @@ class GoogleWeatherPersonalService @Inject constructor(
     override val supportedFeatures = mapOf(
         SourceFeature.FORECAST to "Google Weather (WeatherNext / MetNet) + ECMWF AIFS AI",
         SourceFeature.CURRENT to "Google Weather (WeatherNext / MetNet) + ECMWF AIFS AI",
-        SourceFeature.MINUTELY to "Google Weather (MetNet)"
+        SourceFeature.MINUTELY to "Google Weather (MetNet)",
+        SourceFeature.ALERT to "Google Weather (Public Alerts)"
     )
 
     override val attributionLinks = mapOf(
@@ -67,7 +70,8 @@ class GoogleWeatherPersonalService @Inject constructor(
             countryCode = "PH",
             forecastSource = id,
             currentSource = id,
-            minutelySource = id
+            minutelySource = id,
+            alertSource = id
         )
     )
 
@@ -97,7 +101,7 @@ class GoogleWeatherPersonalService @Inject constructor(
         }
 
         val languageCode = context.currentLocale.code.ifBlank { "en" }
-        val failedFeatures = mutableMapOf<SourceFeature, Throwable>()
+        val failedFeatures = ConcurrentHashMap<SourceFeature, Throwable>()
 
         val currentObs = if (SourceFeature.CURRENT in requestedFeatures) {
             api.getCurrentConditions(
@@ -161,11 +165,29 @@ class GoogleWeatherPersonalService @Inject constructor(
             Observable.just(GoogleMinutelyForecastResponse())
         }
 
-        return Observable.zip(currentObs, hourlyObs, dailyObs, minutelyObs) {
+        val alertsObs = if (SourceFeature.ALERT in requestedFeatures) {
+            api.getPublicAlerts(
+                apiKey = activeKey,
+                latitude = location.latitude,
+                longitude = location.longitude,
+                languageCode = languageCode
+            ).onErrorResumeNext { err ->
+                val isUnsupportedRegion = err is HttpException && (err.code() == 404 || err.code() == 400)
+                if (!isUnsupportedRegion) {
+                    failedFeatures[SourceFeature.ALERT] = err
+                }
+                Observable.just(GooglePublicAlertsResponse())
+            }
+        } else {
+            Observable.just(GooglePublicAlertsResponse())
+        }
+
+        return Observable.zip(currentObs, hourlyObs, dailyObs, minutelyObs, alertsObs) {
                 currentResp,
                 hourlyItems,
                 dailyResp,
                 minutelyResp,
+                alertsResp,
             ->
             WeatherWrapper(
                 dailyForecast = if (SourceFeature.FORECAST in requestedFeatures) {
@@ -188,7 +210,12 @@ class GoogleWeatherPersonalService @Inject constructor(
                 } else {
                     null
                 },
-                failedFeatures = failedFeatures
+                alertList = if (SourceFeature.ALERT in requestedFeatures) {
+                    GoogleWeatherConverter.convertAlerts(alertsResp)
+                } else {
+                    null
+                },
+                failedFeatures = failedFeatures.toMap()
             )
         }.flatMap { googleWrapper ->
             val googleFailed = googleWrapper.failedFeatures.orEmpty()
@@ -249,17 +276,21 @@ class GoogleWeatherPersonalService @Inject constructor(
         if (aifsFeatures.isEmpty()) {
             return Observable.just(
                 WeatherWrapper(
-                    minutelyForecast = if (SourceFeature.MINUTELY in requestedFeatures) emptyList() else null
+                    minutelyForecast = if (SourceFeature.MINUTELY in requestedFeatures) emptyList() else null,
+                    alertList = if (SourceFeature.ALERT in requestedFeatures) emptyList() else null
                 )
             )
         }
         return ecmwfAifsService.requestWeather(context, location, aifsFeatures)
             .map { wrapper ->
-                if (SourceFeature.MINUTELY in requestedFeatures && wrapper.minutelyForecast == null) {
-                    wrapper.copy(minutelyForecast = emptyList())
-                } else {
-                    wrapper
+                var updated = wrapper
+                if (SourceFeature.MINUTELY in requestedFeatures && updated.minutelyForecast == null) {
+                    updated = updated.copy(minutelyForecast = emptyList())
                 }
+                if (SourceFeature.ALERT in requestedFeatures && updated.alertList == null) {
+                    updated = updated.copy(alertList = emptyList())
+                }
+                updated
             }
     }
 
@@ -324,7 +355,7 @@ class GoogleWeatherPersonalService @Inject constructor(
         get() = getApiKeyOrDefault().isNotBlank() || isAiFallbackEnabled()
 
     override val isRestricted: Boolean
-        get() = apikey.isBlank() && !isAiFallbackEnabled()
+        get() = getApiKeyOrDefault().isBlank() && !isAiFallbackEnabled()
 
     override fun getPreferences(context: Context): List<Preference> {
         return listOf(

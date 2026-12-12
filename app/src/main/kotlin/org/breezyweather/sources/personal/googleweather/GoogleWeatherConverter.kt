@@ -1,5 +1,6 @@
 package org.breezyweather.sources.personal.googleweather
 
+import breezyweather.domain.weather.model.Alert
 import breezyweather.domain.weather.model.DailyCloudCover
 import breezyweather.domain.weather.model.DailyRelativeHumidity
 import breezyweather.domain.weather.model.Minutely
@@ -7,6 +8,7 @@ import breezyweather.domain.weather.model.Precipitation
 import breezyweather.domain.weather.model.PrecipitationProbability
 import breezyweather.domain.weather.model.UV
 import breezyweather.domain.weather.model.Wind
+import breezyweather.domain.weather.reference.AlertSeverity
 import breezyweather.domain.weather.reference.WeatherCode
 import breezyweather.domain.weather.wrappers.CurrentWrapper
 import breezyweather.domain.weather.wrappers.DailyWrapper
@@ -19,8 +21,11 @@ import org.breezyweather.sources.personal.googleweather.json.GoogleDisplayDate
 import org.breezyweather.sources.personal.googleweather.json.GoogleForecastDay
 import org.breezyweather.sources.personal.googleweather.json.GoogleForecastHour
 import org.breezyweather.sources.personal.googleweather.json.GoogleHalfDayForecast
+import org.breezyweather.sources.personal.googleweather.json.GoogleIceThickness
 import org.breezyweather.sources.personal.googleweather.json.GoogleMinutelyForecastResponse
 import org.breezyweather.sources.personal.googleweather.json.GooglePrecipitation
+import org.breezyweather.sources.personal.googleweather.json.GooglePublicAlert
+import org.breezyweather.sources.personal.googleweather.json.GooglePublicAlertsResponse
 import org.breezyweather.sources.personal.googleweather.json.GoogleQpf
 import org.breezyweather.sources.personal.googleweather.json.GoogleTemperature
 import org.breezyweather.sources.personal.googleweather.json.GoogleVisibility
@@ -56,24 +61,55 @@ object GoogleWeatherConverter {
     fun convertCurrent(response: GoogleCurrentConditionsResponse?): CurrentWrapper? {
         if (response == null) return null
         val condition = response.weatherCondition
+        val weatherText = condition?.description?.text
+        val weatherCode = mapWeatherCode(condition?.type)
+        val temp = toTemperature(response.temperature)
+        val feelsLike = toTemperature(
+            response.feelsLikeTemperature ?: response.heatIndex ?: response.windChill
+        )
+        val temperature = if (temp != null || feelsLike != null) {
+            TemperatureWrapper(
+                temperature = temp,
+                feelsLike = feelsLike
+            )
+        } else {
+            null
+        }
+        val wind = toWind(response.wind)
+        val uV = response.uvIndex?.takeIf { it.isFinite() && it >= 0.0 }?.let { UV(index = it) }
+        val relativeHumidity = response.relativeHumidity?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)?.percent
+        val dewPoint = toTemperature(response.dewPoint)
+        val pressure = response.airPressure?.meanSeaLevelMillibars
+            ?.takeIf { it.isFinite() && it > 0.0 }
+            ?.hectopascals
+        val cloudCover = response.cloudCover?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)?.percent
+        val visibility = toDistance(response.visibility)
+
+        if (weatherText == null &&
+            weatherCode == null &&
+            temperature == null &&
+            wind == null &&
+            uV == null &&
+            relativeHumidity == null &&
+            dewPoint == null &&
+            pressure == null &&
+            cloudCover == null &&
+            visibility == null
+        ) {
+            return null
+        }
+
         return CurrentWrapper(
-            weatherText = condition?.description?.text,
-            weatherCode = mapWeatherCode(condition?.type),
-            temperature = if (response.temperature?.degrees != null || response.feelsLikeTemperature?.degrees != null) {
-                TemperatureWrapper(
-                    temperature = toTemperature(response.temperature),
-                    feelsLike = toTemperature(response.feelsLikeTemperature)
-                )
-            } else {
-                null
-            },
-            wind = toWind(response.wind),
-            uV = response.uvIndex?.let { UV(index = it) },
-            relativeHumidity = response.relativeHumidity?.coerceIn(0.0, 100.0)?.percent,
-            dewPoint = toTemperature(response.dewPoint),
-            pressure = response.airPressure?.meanSeaLevelMillibars?.hectopascals,
-            cloudCover = response.cloudCover?.coerceIn(0.0, 100.0)?.percent,
-            visibility = toDistance(response.visibility)
+            weatherText = weatherText,
+            weatherCode = weatherCode,
+            temperature = temperature,
+            wind = wind,
+            uV = uV,
+            relativeHumidity = relativeHumidity,
+            dewPoint = dewPoint,
+            pressure = pressure,
+            cloudCover = cloudCover,
+            visibility = visibility
         )
     }
 
@@ -81,30 +117,36 @@ object GoogleWeatherConverter {
         if (hours.isNullOrEmpty()) return emptyList()
         return hours.mapNotNull { hour ->
             val date = parseIsoDate(hour.interval?.startTime) ?: return@mapNotNull null
+            val temp = toTemperature(hour.temperature)
+            val feelsLike = toTemperature(
+                hour.feelsLikeTemperature ?: hour.heatIndex ?: hour.windChill
+            )
             HourlyWrapper(
                 date = date,
                 isDaylight = hour.isDaytime,
                 weatherText = hour.weatherCondition?.description?.text,
                 weatherCode = mapWeatherCode(hour.weatherCondition?.type),
-                temperature = if (hour.temperature?.degrees != null || hour.feelsLikeTemperature?.degrees != null) {
+                temperature = if (temp != null || feelsLike != null) {
                     TemperatureWrapper(
-                        temperature = toTemperature(hour.temperature),
-                        feelsLike = toTemperature(hour.feelsLikeTemperature)
+                        temperature = temp,
+                        feelsLike = feelsLike
                     )
                 } else {
                     null
                 },
-                precipitation = toPrecipitation(hour.precipitation),
+                precipitation = toPrecipitation(hour.precipitation, hour.iceThickness),
                 precipitationProbability = toPrecipitationProbability(
                     hour.precipitation,
                     hour.thunderstormProbability
                 ),
                 wind = toWind(hour.wind),
-                uV = hour.uvIndex?.let { UV(index = it) },
-                relativeHumidity = hour.relativeHumidity?.coerceIn(0.0, 100.0)?.percent,
+                uV = hour.uvIndex?.takeIf { it.isFinite() && it >= 0.0 }?.let { UV(index = it) },
+                relativeHumidity = hour.relativeHumidity?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)?.percent,
                 dewPoint = toTemperature(hour.dewPoint),
-                pressure = hour.airPressure?.meanSeaLevelMillibars?.hectopascals,
-                cloudCover = hour.cloudCover?.coerceIn(0.0, 100.0)?.percent,
+                pressure = hour.airPressure?.meanSeaLevelMillibars
+                    ?.takeIf { it.isFinite() && it > 0.0 }
+                    ?.hectopascals,
+                cloudCover = hour.cloudCover?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)?.percent,
                 visibility = toDistance(hour.visibility)
             )
         }.sortedBy { it.date.time }
@@ -119,29 +161,38 @@ object GoogleWeatherConverter {
             val date = resolveDisplayDate(day.displayDate, day.interval?.startTime, timeZone)
                 ?: return@mapNotNull null
 
+            val dayHalf = day.daytimeForecast ?: day.fullDayForecast
+            val nightHalf = day.nighttimeForecast
+
             val avgHumidity = listOfNotNull(
-                day.daytimeForecast?.relativeHumidity,
-                day.nighttimeForecast?.relativeHumidity
-            ).takeIf { it.isNotEmpty() }?.average()
+                dayHalf?.relativeHumidity,
+                nightHalf?.relativeHumidity
+            ).filter { it.isFinite() }.takeIf { it.isNotEmpty() }?.average()
 
             val avgCloudCover = listOfNotNull(
-                day.daytimeForecast?.cloudCover,
-                day.nighttimeForecast?.cloudCover
-            ).takeIf { it.isNotEmpty() }?.average()
+                dayHalf?.cloudCover,
+                nightHalf?.cloudCover
+            ).filter { it.isFinite() }.takeIf { it.isNotEmpty() }?.average()
+
+            val maxUv = listOfNotNull(
+                day.daytimeForecast?.uvIndex,
+                day.nighttimeForecast?.uvIndex,
+                day.fullDayForecast?.uvIndex
+            ).filter { it.isFinite() && it >= 0.0 }.maxOrNull()
 
             DailyWrapper(
                 date = date,
                 day = toHalfDay(
-                    halfDay = day.daytimeForecast,
+                    halfDay = dayHalf,
                     temp = day.maxTemperature,
-                    feelsLike = day.maxFeelsLikeTemperature
+                    feelsLike = day.maxFeelsLikeTemperature ?: day.maxHeatIndex
                 ),
                 night = toHalfDay(
-                    halfDay = day.nighttimeForecast,
+                    halfDay = nightHalf,
                     temp = day.minTemperature,
                     feelsLike = day.minFeelsLikeTemperature
                 ),
-                uV = day.daytimeForecast?.uvIndex?.let { UV(index = it) },
+                uV = maxUv?.let { UV(index = it) },
                 relativeHumidity = avgHumidity?.coerceIn(0.0, 100.0)?.let {
                     DailyRelativeHumidity(average = it.percent)
                 },
@@ -159,7 +210,9 @@ object GoogleWeatherConverter {
         val parsed = raw.mapNotNull { item ->
             val start = parseIsoDate(item.interval?.startTime) ?: return@mapNotNull null
             val end = parseIsoDate(item.interval?.endTime)
-            val rate = toQpfUnit(item.precipitationRate ?: item.precipitation?.qpf)
+            val rate = toQpfUnit(
+                item.precipitationRate ?: item.precipitationQuantity ?: item.precipitation?.qpf
+            )
             Triple(start, end, rate)
         }.sortedBy { it.first.time }
 
@@ -189,24 +242,75 @@ object GoogleWeatherConverter {
         }
     }
 
+    fun convertAlerts(response: GooglePublicAlertsResponse?): List<Alert> {
+        val raw = response?.weatherAlerts.orEmpty()
+        if (raw.isEmpty()) return emptyList()
+
+        return raw.mapNotNull { alert ->
+            val headline = alert.alertTitle?.text?.trim()?.takeIf { it.isNotEmpty() }
+                ?: formatEventType(alert.eventType)
+            val description = alert.description?.trim()?.takeIf { it.isNotEmpty() }
+            if (headline == null && description == null) return@mapNotNull null
+
+            val severity = mapAlertSeverity(alert.severity)
+            val alertId = alert.alertId?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "${headline.orEmpty()}_${alert.eventType.orEmpty()}_${alert.startTime.orEmpty()}".hashCode().toString()
+            val source = alert.dataSource?.name?.trim()?.takeIf { it.isNotEmpty() }
+                ?: alert.dataSource?.authority?.trim()?.takeIf { it.isNotEmpty() }
+                ?: alert.publisher?.trim()?.takeIf { it.isNotEmpty() }
+
+            Alert(
+                alertId = alertId,
+                startDate = parseIsoDate(alert.startTime),
+                endDate = parseIsoDate(alert.expirationTime),
+                headline = headline,
+                description = description,
+                instruction = alert.instruction?.trim()?.takeIf { it.isNotEmpty() },
+                source = source,
+                severity = severity,
+                color = Alert.colorFromSeverity(severity)
+            )
+        }
+    }
+
+    private fun mapAlertSeverity(raw: String?): AlertSeverity {
+        return when (raw?.trim()?.uppercase(Locale.US)) {
+            "EXTREME" -> AlertSeverity.EXTREME
+            "SEVERE" -> AlertSeverity.SEVERE
+            "MODERATE" -> AlertSeverity.MODERATE
+            "MINOR" -> AlertSeverity.MINOR
+            else -> AlertSeverity.UNKNOWN
+        }
+    }
+
+    private fun formatEventType(eventType: String?): String? {
+        val cleaned = eventType?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return cleaned
+            .lowercase(Locale.US)
+            .replace('_', ' ')
+            .replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase(Locale.US) else ch.toString() }
+    }
+
     private fun toHalfDay(
         halfDay: GoogleHalfDayForecast?,
         temp: GoogleTemperature?,
         feelsLike: GoogleTemperature?,
     ): HalfDayWrapper? {
-        if (halfDay == null && temp?.degrees == null && feelsLike?.degrees == null) return null
+        val mappedTemp = toTemperature(temp)
+        val mappedFeelsLike = toTemperature(feelsLike)
+        if (halfDay == null && mappedTemp == null && mappedFeelsLike == null) return null
         return HalfDayWrapper(
             weatherText = halfDay?.weatherCondition?.description?.text,
             weatherCode = mapWeatherCode(halfDay?.weatherCondition?.type),
-            temperature = if (temp?.degrees != null || feelsLike?.degrees != null) {
+            temperature = if (mappedTemp != null || mappedFeelsLike != null) {
                 TemperatureWrapper(
-                    temperature = toTemperature(temp),
-                    feelsLike = toTemperature(feelsLike)
+                    temperature = mappedTemp,
+                    feelsLike = mappedFeelsLike
                 )
             } else {
                 null
             },
-            precipitation = toPrecipitation(halfDay?.precipitation),
+            precipitation = toPrecipitation(halfDay?.precipitation, halfDay?.iceThickness),
             precipitationProbability = toPrecipitationProbability(
                 halfDay?.precipitation,
                 halfDay?.thunderstormProbability
@@ -215,16 +319,28 @@ object GoogleWeatherConverter {
         )
     }
 
-    private fun toPrecipitation(precip: GooglePrecipitation?): Precipitation? {
+    private fun toPrecipitation(
+        precip: GooglePrecipitation?,
+        iceThickness: GoogleIceThickness? = null,
+    ): Precipitation? {
         val total = toQpfUnit(precip?.qpf)
         val snow = toQpfUnit(precip?.snowQpf)
-        if (total == null && snow == null) return null
+        val iceFromThickness = toIceUnit(iceThickness)
         val precipType = precip?.probability?.type?.uppercase(Locale.US)
-        val rain = if (precipType == "RAIN" || precipType == "RAIN_AND_SNOW") total else null
+        val rain = when (precipType) {
+            "RAIN", "LIGHT_RAIN", "HEAVY_RAIN", "RAIN_AND_SNOW" -> total
+            else -> null
+        }
+        val ice = iceFromThickness ?: when (precipType) {
+            "FREEZING_RAIN", "SLEET", "PRECIPITATION_TYPE_HAIL", "HAIL" -> total
+            else -> null
+        }
+        if (total == null && rain == null && snow == null && ice == null) return null
         return Precipitation(
-            total = total,
+            total = total ?: snow ?: ice,
             rain = rain,
-            snow = snow
+            snow = snow,
+            ice = ice
         )
     }
 
@@ -239,10 +355,26 @@ object GoogleWeatherConverter {
         return PrecipitationProbability(
             total = totalPct?.percent,
             thunderstorm = thunderPct?.percent,
-            rain = if (type == "RAIN") totalPct?.percent else null,
-            snow = if (type == "SNOW") totalPct?.percent else null,
-            ice = if (type == "FREEZING_RAIN" || type == "SLEET") totalPct?.percent else null
+            rain = if (type in setOf("RAIN", "LIGHT_RAIN", "HEAVY_RAIN", "RAIN_AND_SNOW")) {
+                totalPct?.percent
+            } else {
+                null
+            },
+            snow = if (type == "SNOW" || type == "RAIN_AND_SNOW") totalPct?.percent else null,
+            ice = if (type in setOf("FREEZING_RAIN", "SLEET", "PRECIPITATION_TYPE_HAIL", "HAIL")) {
+                totalPct?.percent
+            } else {
+                null
+            }
         )
+    }
+
+    internal fun toIceUnit(ice: GoogleIceThickness?): org.breezyweather.unit.precipitation.Precipitation? {
+        val thickness = ice?.thickness?.takeIf { it.isFinite() && it >= 0.0 } ?: return null
+        return when (ice.unit?.uppercase(Locale.US)) {
+            "INCHES" -> thickness.inches
+            else -> thickness.millimeters
+        }
     }
 
     private fun toWind(wind: GoogleWind?): Wind? {
@@ -314,12 +446,16 @@ object GoogleWeatherConverter {
     }
 
     internal fun mapWeatherCode(type: String?): WeatherCode? {
-        return when (type?.uppercase(Locale.US)) {
+        val normalized = type?.trim()?.uppercase(Locale.US) ?: return null
+        return when (normalized) {
             "CLEAR", "MOSTLY_CLEAR" -> WeatherCode.CLEAR
             "PARTLY_CLOUDY" -> WeatherCode.PARTLY_CLOUDY
             "MOSTLY_CLOUDY", "CLOUDY" -> WeatherCode.CLOUDY
-            "WINDY" -> WeatherCode.WIND
+            "WINDY", "SQUALLS" -> WeatherCode.WIND
+            "FOG", "MIST" -> WeatherCode.FOG
+            "HAZE", "SMOKE", "DUST" -> WeatherCode.HAZE
             "WIND_AND_RAIN",
+            "DRIZZLE",
             "LIGHT_RAIN_SHOWERS",
             "CHANCE_OF_SHOWERS",
             "SCATTERED_SHOWERS",
@@ -347,15 +483,37 @@ object GoogleWeatherConverter {
             "HEAVY_SNOW_STORM",
             "BLOWING_SNOW",
             -> WeatherCode.SNOW
-            "RAIN_AND_SNOW" -> WeatherCode.SLEET
+            "RAIN_AND_SNOW", "FREEZING_RAIN", "SLEET" -> WeatherCode.SLEET
             "HAIL", "HAIL_SHOWERS" -> WeatherCode.HAIL
             "THUNDERSTORM",
             "THUNDERSHOWER",
+            "ISOLATED_THUNDERSTORMS",
+            "CHANCE_OF_THUNDERSTORM",
             "LIGHT_THUNDERSTORM_RAIN",
             "SCATTERED_THUNDERSTORMS",
             "HEAVY_THUNDERSTORM",
+            "THUNDERSTORM_WITH_HAIL",
+            "TROPICAL_STORM",
+            "HURRICANE",
+            "TORNADO",
             -> WeatherCode.THUNDERSTORM
-            else -> null
+            else -> when {
+                "THUNDER" in normalized || "TROPICAL_STORM" in normalized || "HURRICANE" in normalized ->
+                    WeatherCode.THUNDERSTORM
+                "HAIL" in normalized -> WeatherCode.HAIL
+                "SLEET" in normalized || "FREEZING_RAIN" in normalized || "RAIN_AND_SNOW" in normalized ->
+                    WeatherCode.SLEET
+                "SNOW" in normalized -> WeatherCode.SNOW
+                "RAIN" in normalized || "SHOWER" in normalized || "DRIZZLE" in normalized ->
+                    WeatherCode.RAIN
+                "FOG" in normalized || "MIST" in normalized -> WeatherCode.FOG
+                "HAZE" in normalized || "SMOKE" in normalized || "DUST" in normalized -> WeatherCode.HAZE
+                "WIND" in normalized -> WeatherCode.WIND
+                "PARTLY_CLOUDY" in normalized -> WeatherCode.PARTLY_CLOUDY
+                "CLOUD" in normalized -> WeatherCode.CLOUDY
+                "CLEAR" in normalized -> WeatherCode.CLEAR
+                else -> null
+            }
         }
     }
 }

@@ -22,6 +22,8 @@ import org.breezyweather.common.preference.Preference
 import org.breezyweather.common.source.ConfigurableSource
 import org.breezyweather.common.source.HttpSource
 import org.breezyweather.common.source.WeatherSource
+import org.breezyweather.common.source.WeatherSource.Companion.PRIORITY_HIGHEST
+import org.breezyweather.common.source.WeatherSource.Companion.PRIORITY_NONE
 import org.breezyweather.domain.settings.SourceConfigStore
 import retrofit2.Converter
 import retrofit2.Retrofit
@@ -52,7 +54,8 @@ class PanahonAtmoService @Inject constructor(
 
     override val supportedFeatures = mapOf(
         SourceFeature.FORECAST to "DOST-PAGASA PANaHON (Atmo AI)",
-        SourceFeature.CURRENT to "DOST-PAGASA PANaHON (Atmo AI)"
+        SourceFeature.CURRENT to "DOST-PAGASA PANaHON (Atmo AI)",
+        SourceFeature.MINUTELY to "DOST-PAGASA PANaHON (Atmo AI)"
     )
 
     override val attributionLinks = mapOf(
@@ -67,7 +70,8 @@ class PanahonAtmoService @Inject constructor(
             timeZone = TimeZone.getTimeZone("Asia/Manila"),
             countryCode = "PH",
             forecastSource = id,
-            currentSource = id
+            currentSource = id,
+            minutelySource = id
         )
     )
 
@@ -154,8 +158,20 @@ class PanahonAtmoService @Inject constructor(
         location: Location,
         feature: SourceFeature,
     ): Boolean {
-        return location.countryCode.equals("PH", ignoreCase = true) ||
-            (location.latitude in 4.0..22.0 && location.longitude in 115.0..128.0)
+        if (feature !in supportedFeatures) return false
+        return isPhilippinesLocation(location) ||
+            (!location.isUsable && location.countryCode.isNullOrBlank())
+    }
+
+    override fun getFeaturePriorityForLocation(
+        location: Location,
+        feature: SourceFeature,
+    ): Int {
+        return if (isPhilippinesLocation(location) && feature in supportedFeatures) {
+            PRIORITY_HIGHEST
+        } else {
+            PRIORITY_NONE
+        }
     }
 
     override fun requestWeather(
@@ -375,6 +391,11 @@ class PanahonAtmoService @Inject constructor(
                 converted.current
             } else {
                 null
+            },
+            minutelyForecast = if (SourceFeature.MINUTELY in requestedFeatures) {
+                converted.minutelyForecast
+            } else {
+                null
             }
         )
     }
@@ -469,5 +490,10 @@ class PanahonAtmoService @Inject constructor(
         private const val SESSION_TTL_MS = 45L * 60L * 1000L
         private const val DEFAULT_MODEL = "atmo"
         private val HTTPS_URL_REGEX = Regex("^https://[^\\s]+$")
+
+        internal fun isPhilippinesLocation(location: Location): Boolean {
+            return location.countryCode.equals("PH", ignoreCase = true) ||
+                (location.latitude in 4.0..22.0 && location.longitude in 115.0..128.0)
+        }
     }
 }

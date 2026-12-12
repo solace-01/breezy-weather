@@ -6,8 +6,11 @@ import io.kotest.matchers.doubles.shouldBeBetween
 import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.mockk.mockk
+import okhttp3.OkHttpClient
 import org.breezyweather.common.utils.ISO8601Utils
 import org.junit.jupiter.api.Test
+import java.io.IOException
 
 class LiveAqiParsingAndSelectionTest {
 
@@ -258,5 +261,73 @@ class LiveAqiParsingAndSelectionTest {
         LiveAqiProviderParsers.extractWaqiError(
             """{"status":"ok","data":{}}"""
         ) shouldBe null
+    }
+
+    @Test
+    fun `IQAir fetches nearest_city and gracefully falls back from nearest_station 403`() {
+        val repo = LiveAqiRepository(
+            okHttpClient = OkHttpClient(),
+            configSource = mockk(relaxed = true),
+            cacheStore = mockk(relaxed = true)
+        )
+        val nearestCityPayload = readFixture("live_aqi_iqair_nearest.json")
+        val nearestStationPayload = """
+            {
+              "status": "success",
+              "data": {
+                "name": "Sto. Tomas Municipal Hall",
+                "city": "Sto. Tomas",
+                "state": "Calabarzon",
+                "location": { "coordinates": [121.141, 14.111] },
+                "current": { "pollution": { "ts": "2026-12-12T06:00:00.000Z", "aqius": 52, "mainus": "p2" } }
+              }
+            }
+        """.trimIndent()
+
+        // Default community mode calls nearest_city directly
+        val requestedUrls = mutableListOf<String>()
+        val directReadings = repo.fetchIqAirWithFallback(
+            fetchUrl = { url ->
+                requestedUrls.add(url)
+                nearestCityPayload
+            },
+            latitude = targetLat,
+            longitude = targetLon,
+            apiKey = "free-key",
+            tryNearestStationFirst = false
+        )
+        directReadings shouldHaveSize 1
+        requestedUrls.single().contains("/v2/nearest_city") shouldBe true
+        directReadings.single().stationName shouldBe "Lipa, Calabarzon"
+
+        // Fallback mode: nearest_station returns 403/permission_denied -> falls back to nearest_city
+        val fallbackUrls = mutableListOf<String>()
+        val fallbackReadings = repo.fetchIqAirWithFallback(
+            fetchUrl = { url ->
+                fallbackUrls.add(url)
+                if ("/v2/nearest_station" in url) {
+                    throw IOException("permission_denied")
+                }
+                nearestCityPayload
+            },
+            latitude = targetLat,
+            longitude = targetLon,
+            apiKey = "free-key",
+            tryNearestStationFirst = true
+        )
+        fallbackUrls shouldHaveSize 2
+        fallbackUrls[0].contains("/v2/nearest_station") shouldBe true
+        fallbackUrls[1].contains("/v2/nearest_city") shouldBe true
+        fallbackReadings shouldHaveSize 1
+        fallbackReadings.single().usEpaAqi shouldBe 64
+
+        // Station mode succeeds when authorized and preserves station name
+        val stationReading = LiveAqiProviderParsers.parseIqAirNearestCity(
+            nearestStationPayload,
+            targetLat,
+            targetLon
+        ).shouldNotBeNull()
+        stationReading.stationName shouldBe "Sto. Tomas Municipal Hall"
+        stationReading.usEpaAqi shouldBe 52
     }
 }

@@ -1,9 +1,11 @@
 package org.breezyweather.sources.personal.googleweather
 
+import breezyweather.domain.weather.reference.AlertSeverity
 import breezyweather.domain.weather.reference.WeatherCode
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.doubles.plusOrMinus
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.Json
@@ -11,6 +13,7 @@ import org.breezyweather.sources.personal.googleweather.json.GoogleCurrentCondit
 import org.breezyweather.sources.personal.googleweather.json.GoogleDailyForecastResponse
 import org.breezyweather.sources.personal.googleweather.json.GoogleHourlyForecastResponse
 import org.breezyweather.sources.personal.googleweather.json.GoogleMinutelyForecastResponse
+import org.breezyweather.sources.personal.googleweather.json.GooglePublicAlertsResponse
 import org.junit.jupiter.api.Test
 import java.util.TimeZone
 
@@ -81,8 +84,82 @@ class GoogleWeatherConverterTest {
     }
 
     @Test
-    fun `handles empty minutely response gracefully`() {
+    fun `handles empty minutely and empty current responses gracefully`() {
         GoogleWeatherConverter.convertMinutely(GoogleMinutelyForecastResponse()).shouldBeEmpty()
         GoogleWeatherConverter.convertMinutely(null).shouldBeEmpty()
+        GoogleWeatherConverter.convertCurrent(GoogleCurrentConditionsResponse()).shouldBeNull()
+        GoogleWeatherConverter.convertCurrent(null).shouldBeNull()
+    }
+
+    @Test
+    fun `maps public alerts, ice thickness, heatIndex fallback, and extended condition codes`() {
+        val alertsJson = """
+            {
+              "regionCode": "PH",
+              "weatherAlerts": [
+                {
+                  "alertId": "pagasa-ts-01",
+                  "alertTitle": { "text": "Thunderstorm Advisory No. 1", "languageCode": "en" },
+                  "eventType": "THUNDERSTORM",
+                  "areaName": "Batangas",
+                  "severity": "SEVERE",
+                  "startTime": "2026-12-12T06:00:00Z",
+                  "expirationTime": "2026-12-12T09:00:00Z",
+                  "description": "Moderate to heavy rainshowers with lightning expected.",
+                  "instruction": "Take precautionary measures against flash floods.",
+                  "dataSource": { "name": "PAGASA", "authority": "PHILIPPINES_PAGASA" }
+                }
+              ]
+            }
+        """.trimIndent()
+        val alertsResp = json.decodeFromString(GooglePublicAlertsResponse.serializer(), alertsJson)
+        val alerts = GoogleWeatherConverter.convertAlerts(alertsResp)
+        alerts shouldHaveSize 1
+        alerts[0].alertId shouldBe "pagasa-ts-01"
+        alerts[0].headline shouldBe "Thunderstorm Advisory No. 1"
+        alerts[0].severity shouldBe AlertSeverity.SEVERE
+        alerts[0].source shouldBe "PAGASA"
+
+        val currentHeatOnly = json.decodeFromString(
+            GoogleCurrentConditionsResponse.serializer(),
+            """
+            {
+              "weatherCondition": { "type": "TROPICAL_STORM", "description": { "text": "Tropical storm" } },
+              "temperature": { "degrees": 29.0, "unit": "CELSIUS" },
+              "heatIndex": { "degrees": 35.0, "unit": "CELSIUS" }
+            }
+            """.trimIndent()
+        )
+        val current = GoogleWeatherConverter.convertCurrent(currentHeatOnly).shouldNotBeNull()
+        current.weatherCode shouldBe WeatherCode.THUNDERSTORM
+        current.temperature?.feelsLike?.inCelsius.shouldNotBeNull() shouldBe (35.0 plusOrMinus 0.05)
+
+        val hourlyIceJson = """
+            {
+              "forecastHours": [
+                {
+                  "interval": { "startTime": "2026-12-12T08:00:00Z" },
+                  "weatherCondition": { "type": "FREEZING_RAIN" },
+                  "precipitation": {
+                    "probability": { "percent": 65.0, "type": "FREEZING_RAIN" },
+                    "qpf": { "quantity": 2.0, "unit": "MILLIMETERS" }
+                  },
+                  "iceThickness": { "thickness": 1.2, "unit": "MILLIMETERS" }
+                }
+              ]
+            }
+        """.trimIndent()
+        val hourly = GoogleWeatherConverter.convertHourly(
+            json.decodeFromString(GoogleHourlyForecastResponse.serializer(), hourlyIceJson).forecastHours
+        )
+        hourly shouldHaveSize 1
+        hourly[0].weatherCode shouldBe WeatherCode.SLEET
+        hourly[0].precipitation?.ice?.inMillimeters.shouldNotBeNull() shouldBe (1.2 plusOrMinus 0.05)
+        hourly[0].precipitationProbability?.ice?.inPercent.shouldNotBeNull() shouldBe (65.0 plusOrMinus 0.05)
+
+        GoogleWeatherConverter.mapWeatherCode("FOG") shouldBe WeatherCode.FOG
+        GoogleWeatherConverter.mapWeatherCode("HAZE") shouldBe WeatherCode.HAZE
+        GoogleWeatherConverter.mapWeatherCode("DRIZZLE") shouldBe WeatherCode.RAIN
+        GoogleWeatherConverter.mapWeatherCode("ISOLATED_THUNDERSTORMS") shouldBe WeatherCode.THUNDERSTORM
     }
 }
