@@ -3,13 +3,16 @@ package org.breezyweather.personal.aqi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import org.breezyweather.common.utils.ISO8601Utils
+import kotlin.math.abs
 
 /**
- * Pure-Kotlin JSON parsers for Sensor.Community, WAQI/AQICN, OpenAQ v3, and IQAir AirVisual.
+ * Pure-Kotlin JSON parsers for AirGradient, Sensor.Community, WAQI/AQICN, OpenAQ v3, and IQAir AirVisual.
  */
 object LiveAqiProviderParsers {
 
@@ -541,6 +544,94 @@ object LiveAqiProviderParsers {
             pm25UgM3 = pm25UgM3,
             pm10UgM3 = pm10UgM3
         )
+    }
+
+    // --- AirGradient (Keyless Public Global Monitors) ---
+
+    @Serializable
+    data class AirGradientEntry(
+        val locationId: Long? = null,
+        val locationName: String? = null,
+        val publicLocationName: String? = null,
+        val latitude: Double? = null,
+        val longitude: Double? = null,
+        val offline: Boolean? = null,
+        val pm02: Double? = null,
+        val pm10: Double? = null,
+        val timestamp: String? = null,
+    )
+
+    fun parseAirGradient(
+        jsonBody: String,
+        targetLat: Double,
+        targetLon: Double,
+        maxRadiusKm: Double = 100.0,
+    ): List<LiveAqiStationReading> {
+        val entries = runCatching {
+            json.decodeFromString<List<AirGradientEntry>>(jsonBody)
+        }.getOrElse { return emptyList() }
+
+        if (entries.isEmpty()) return emptyList()
+
+        // Fast bounding-box pre-filter before exact haversine
+        val latToleranceDeg = (maxRadiusKm / 111.0) + 0.1
+        return entries.mapNotNull { item ->
+            if (item.offline == true) return@mapNotNull null
+            val lat = item.latitude?.takeIf { it.isFinite() } ?: return@mapNotNull null
+            val lon = item.longitude?.takeIf { it.isFinite() } ?: return@mapNotNull null
+            if (abs(lat - targetLat) > latToleranceDeg) return@mapNotNull null
+
+            val distanceKm = AqiGeoAndScaleUtils.haversineKm(targetLat, targetLon, lat, lon)
+            if (!distanceKm.isFinite() || distanceKm > maxRadiusKm) return@mapNotNull null
+
+            val pm25 = item.pm02?.takeIf { it.isFinite() && it in 0.0..2000.0 }
+            val pm10 = item.pm10?.takeIf { it.isFinite() && it in 0.0..2000.0 }
+            val breezyAqi = AqiGeoAndScaleUtils.computeBreezyAqi(
+                pm25UgM3 = pm25,
+                pm10UgM3 = pm10
+            ) ?: return@mapNotNull null
+
+            val stationId = item.locationId?.toString()
+                ?: String.format(java.util.Locale.US, "%.4f_%.4f", lat, lon)
+            val stationName = item.publicLocationName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: item.locationName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "AirGradient #$stationId"
+
+            LiveAqiStationReading(
+                provider = LiveAqiProvider.AIRGRADIENT,
+                stationId = stationId,
+                stationName = stationName,
+                latitude = lat,
+                longitude = lon,
+                distanceKm = distanceKm,
+                observedAtEpochMs = parseTimestampMs(item.timestamp),
+                breezyAqi = breezyAqi,
+                dominantPollutant = if (pm25 != null) "PM2.5" else "PM10",
+                pm25UgM3 = pm25,
+                pm10UgM3 = pm10
+            )
+        }
+    }
+
+    fun extractIqAirError(jsonBody: String): String? {
+        val obj = runCatching {
+            json.decodeFromString(JsonObject.serializer(), jsonBody)
+        }.getOrNull() ?: return null
+        val status = (obj["status"] as? JsonPrimitive)?.contentOrNull ?: return null
+        if (status.equals("success", ignoreCase = true)) return null
+        val dataObj = obj["data"] as? JsonObject
+        val msg = (dataObj?.get("message") as? JsonPrimitive)?.contentOrNull
+        return msg?.takeIf { it.isNotBlank() } ?: status
+    }
+
+    fun extractWaqiError(jsonBody: String): String? {
+        val obj = runCatching {
+            json.decodeFromString(JsonObject.serializer(), jsonBody)
+        }.getOrNull() ?: return null
+        val status = (obj["status"] as? JsonPrimitive)?.contentOrNull ?: return null
+        if (status.equals("ok", ignoreCase = true)) return null
+        val dataMsg = (obj["data"] as? JsonPrimitive)?.contentOrNull
+        return dataMsg?.takeIf { it.isNotBlank() } ?: status
     }
 
     // --- Helpers ---

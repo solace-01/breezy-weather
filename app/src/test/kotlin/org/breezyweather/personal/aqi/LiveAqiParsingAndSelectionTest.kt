@@ -196,4 +196,67 @@ class LiveAqiParsingAndSelectionTest {
         )
         emptyStations.shouldBeEmpty()
     }
+
+    @Test
+    fun `parses AirGradient public monitors, skips offline and far stations, and extracts IQAir and WAQI errors`() {
+        val airGradientJson = """
+            [
+              {
+                "locationId": 194334,
+                "locationName": "Pinya Farm",
+                "publicLocationName": "Pinya Farm",
+                "latitude": 14.2305,
+                "longitude": 121.0372,
+                "offline": false,
+                "pm02": 12.5,
+                "pm10": 16.0,
+                "timestamp": "2026-12-11T17:43:23.000Z"
+              },
+              {
+                "locationId": 999999,
+                "publicLocationName": "Offline Monitor",
+                "latitude": 14.12,
+                "longitude": 121.14,
+                "offline": true,
+                "pm02": 50.0,
+                "timestamp": "2026-12-11T17:43:23.000Z"
+              },
+              {
+                "locationId": 888888,
+                "publicLocationName": "Too Far Chiang Mai",
+                "latitude": 18.96,
+                "longitude": 98.91,
+                "offline": false,
+                "pm02": 32.3,
+                "timestamp": "2026-12-11T17:43:57.000Z"
+              }
+            ]
+        """.trimIndent()
+
+        val agReadings = LiveAqiProviderParsers.parseAirGradient(
+            jsonBody = airGradientJson,
+            targetLat = targetLat,
+            targetLon = targetLon,
+            maxRadiusKm = 100.0
+        )
+        agReadings shouldHaveSize 1
+        agReadings.single().provider shouldBe LiveAqiProvider.AIRGRADIENT
+        agReadings.single().stationName shouldBe "Pinya Farm"
+        agReadings.single().pm25UgM3.shouldNotBeNull() shouldBe (12.5 plusOrMinus 0.05)
+        agReadings.single().distanceKm.shouldBeBetween(15.0, 20.0, 0.01)
+
+        LiveAqiProviderParsers.extractIqAirError(
+            """{"status":"fail","data":{"message":"incorrect_api_key"}}"""
+        ) shouldBe "incorrect_api_key"
+        LiveAqiProviderParsers.extractIqAirError(
+            """{"status":"success","data":{}}"""
+        ) shouldBe null
+
+        LiveAqiProviderParsers.extractWaqiError(
+            """{"status":"error","data":"Invalid key"}"""
+        ) shouldBe "Invalid key"
+        LiveAqiProviderParsers.extractWaqiError(
+            """{"status":"ok","data":{}}"""
+        ) shouldBe null
+    }
 }

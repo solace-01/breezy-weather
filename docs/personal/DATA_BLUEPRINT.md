@@ -8,7 +8,7 @@
 | **NASA GEOS-CF v2 (OPeNDAP)** | None | Live verified (`200 OK`, 120h global AQI) | Direct OkHttp ASCII parser |
 | **Google Maps Weather API** | Free Demo / Cloud Key | Verified (`403 ACCESS_DENIED` keyless) | Direct Retrofit (`ConfigurableSource`) |
 | **DeepMind Weather Lab** | Google Sign-In | Auth-gated (`302` → `accounts.google.com`) | **DO NOT SCRAPE**; use Maps Weather + Open-Meteo |
-| **PAGASA PANaHON (Atmo AI)** | Session + HMAC/XOR | Routes verified; non-browser blocked | **Option B Cloudflare Worker proxy** |
+| **PAGASA PANaHON (Atmo AI)** | None (Auto Session) | Live verified (`200 OK`, `atmo` & `ecmwf`) | Direct OkHttp cookie + CSRF (`Option B` optional) |
 | **WAQI / AQICN** | Free Token | Verified (`demo` locked to Shanghai); PH stations | Direct Retrofit (`ConfigurableSource`) |
 | **OpenAQ v3** | Free API Key | Verified (`401` keyless); Metro Manila nodes | Direct Retrofit (`ConfigurableSource`) |
 | **IQAir AirVisual** | Free Community Key | Verified (`400` keyless); Calamba/Batangas | Direct Retrofit (`ConfigurableSource`) |
@@ -22,19 +22,14 @@
 - **Discovered Live Routes** (extracted from `https://stratosphere.panahon.gov.ph/js/beta.650bea808b4a49f96fc8a8636908dc5f.js`):
   - Point Forecast: `GET https://panahon.gov.ph/api/v1/tiles/point/forecast?lat=14.11&lon=121.14&model={atmo|ecmwf}&init={ISO8601_UTC}&token={csrf}`
   - Auxiliary: `/api/v1/tiles/point`, `/api/v1/aws`, `/api/v1/aws-hourly/`, `/api/v1/cap-alerts`, `/api/v1/radar/timeline`, `/api/v1/cyclone-track`, `/api/v1/synop`
-- **Handshake & Why Direct Android Calls Fail**:
-  1. `GET /` (browser UA required; raw `curl` receives a decoy PNG) sets cookies `panahon_session`, `XSRF-TOKEN` and HTML `<meta name="csrf-token">`, `<meta name="api-sig-handle">`, plus `#forecastInitialization` (e.g., `2026-12-11T00:00:00Z`).
-  2. Frontend requests `GET /api/v1/sig?token={csrf}` with headers `X-Sig-Handle` and `X-Sig-Recipe: 537da3951768129d`, then XOR-decodes a 32-byte secret using build-specific constants baked into `beta.<hash>.js`.
-  3. Every `/api/v1/*` request requires `X-Ts` (Unix sec), `X-Nonce` (16-byte hex), and `X-Sig` (`HMAC(secret, "GET\napi/v1/tiles/point/forecast\n{ts}\n{nonce}")`).
-  - **Verdict**: Rotating `X-Sig-Recipe`/XOR constants will break hardcoded Android clients on any Panahon deploy. Do not reverse/bundle ephemeral secrets in-app.
-- **Response Schema & Cadence** (from `beta.*.js` parser `s(t)`):
-  - Envelope `{ success: true, ... }` with date/hour entries: `hour`, `minute`, `temp` (°C), `dpt` (Kelvin → `dpt - 273.15` for °C), `rh` (%), `rain` (mm), `ugrd`/`vgrd` (m/s), `windSpeed`, `windDirection` (deg), `icon`.
-  - **ATMO AI**: 2 km Philippines grid, 5 days ahead, ~6h/12h init cycles (`00Z`/`12Z`).
-- **Option B Fallback — Lightweight Cloudflare Worker Proxy Spec**:
-  - Endpoint: `GET https://<worker>.workers.dev/panahon/forecast?lat=14.11&lon=121.14&model=atmo` (optional `X-Solace-Key` header in `SourceConfigStore`).
-  - **Rate-Limit Safety**: Quantize coordinates to `0.02°` (~2 km) grid cells and cache in `caches.default` / KV with a **30-min TTL** (≤1 upstream call per cell per 30 min).
-  - **Upstream Fetch**: Cloudflare Browser Rendering (headless session loading `panahon.gov.ph` legitimately) OR official DOST-PAGASA `/data/api/v1` key; return normalized JSON:
-    `{ "model": "atmo", "init": "...", "lat": 14.11, "lon": 121.14, "hourly": [{ "timeIso", "tempC", "dewPointC", "rhPct", "rainMm", "windSpeedMs", "windDirDeg", "icon" }] }`
+- **Handshake & Direct Zero-Config Flow (Live Verified `2026-12-12`)**:
+  1. `GET https://panahon.gov.ph/` with a mobile browser `User-Agent` and `Accept: text/html,...` returns HTTP 200, sets `panahon_session` + `XSRF-TOKEN` cookies, and embeds `<meta name="csrf-token">`, `<meta name="nwp-runs" content='{"ecmwf":"...","atmo":"..."}'>`, plus `#forecastInitialization`.
+  2. Calling `GET https://panahon.gov.ph/api/v1/tiles/point/forecast?lat=14.11&lon=121.14&model={atmo|ecmwf}&init={runInit}&token={csrf}` with the session cookies plus `Referer: https://panahon.gov.ph/`, `Origin: https://panahon.gov.ph`, `X-Requested-With: XMLHttpRequest`, and `Accept: application/json` returns `HTTP 200` JSON directly on-device with ZERO proxy or manual config needed!
+- **Live Direct Response Schema (`data` columnar object, `Asia/Manila` `forecast_at`)**:
+  - `model`: `"atmo"` or `"ecmwf"`, `rain_unit`: `"mm/h"`, `data`: `{ accumulated_rain_1h, icon, heat_index, wind_speed, wind_direction }` where each key holds `[{ "forecast_at": "YYYY-MM-DD HH:mm:ss", "value": ... }]` (15-min steps for first 24h, hourly up to ~8 days).
+  - **ATMO AI**: 2 km Philippines grid, 15-min/hourly resolution, `heat_index` (°C), `accumulated_rain_1h` (mm/h), `wind_speed` (m/s), `wind_direction` (deg), `icon` (`icon-*` slugs).
+- **Optional Option B Fallback — Lightweight Cloudflare Worker Proxy**:
+  - Still supported in settings if the user enters a custom HTTPS proxy URL; blank proxy URL uses direct `panahon.gov.ph` automatically.
 
 ---
 

@@ -188,6 +188,7 @@ object AqiGeoAndScaleUtils {
         LiveAqiProvider.WAQI -> 0
         LiveAqiProvider.OPENAQ -> 1
         LiveAqiProvider.IQAIR -> 2
-        LiveAqiProvider.SENSOR_COMMUNITY -> 3
+        LiveAqiProvider.AIRGRADIENT -> 3
+        LiveAqiProvider.SENSOR_COMMUNITY -> 4
     }
 }

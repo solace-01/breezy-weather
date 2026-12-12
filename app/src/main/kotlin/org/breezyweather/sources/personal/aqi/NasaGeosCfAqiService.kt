@@ -4,6 +4,7 @@ import android.content.Context
 import breezyweather.domain.location.model.Location
 import breezyweather.domain.source.SourceContinent
 import breezyweather.domain.source.SourceFeature
+import breezyweather.domain.weather.wrappers.AirQualityWrapper
 import breezyweather.domain.weather.wrappers.WeatherWrapper
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.reactivex.rxjava3.core.Observable
@@ -11,13 +12,17 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.breezyweather.common.source.HttpSource
 import org.breezyweather.common.source.WeatherSource
+import org.breezyweather.common.utils.helpers.LogHelper
 import java.io.IOException
+import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 /**
- * NASA GMAO GEOS-CF v2 global air quality forecast source (0.25 deg, 120 hourly steps, zero API key).
+ * NASA GMAO GEOS-CF v2 global air quality forecast source (0.25 deg, zero API key).
+ * Probes the latest OPeNDAP run start timestamp to request a fast 48-hour slice centered on today,
+ * and falls back transparently to Open-Meteo CAMS global AQI if NASA OPeNDAP times out or errors.
  */
 class NasaGeosCfAqiService @Inject constructor(
     @ApplicationContext context: Context,
@@ -48,11 +53,19 @@ class NasaGeosCfAqiService @Inject constructor(
         )
     )
 
+    private val probeClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
+
     private val boundedClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(35, TimeUnit.SECONDS)
-            .callTimeout(45, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
             .build()
     }
 
@@ -65,30 +78,16 @@ class NasaGeosCfAqiService @Inject constructor(
             return Observable.just(WeatherWrapper())
         }
 
-        val requestUrl = NasaGeosCfAsciiParser.buildAsciiUrl(
-            latitude = location.latitude,
-            longitude = location.longitude,
-            steps = DEFAULT_FORECAST_HOURS
-        )
-
         return Observable.fromCallable {
-            val request = Request.Builder()
-                .url(requestUrl)
-                .header("Accept", "text/plain, */*")
-                .get()
-                .build()
-
-            boundedClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw IOException("NASA GEOS-CF OPeNDAP HTTP ${response.code}")
-                }
-                val body = response.body.string()
-                val airQuality = NasaGeosCfAsciiParser.parse(body)
-                if (airQuality.hourlyForecast.isNullOrEmpty()) {
-                    throw IOException("NASA GEOS-CF OPeNDAP returned empty air quality forecast")
-                }
-                WeatherWrapper(airQuality = airQuality)
+            val airQuality = try {
+                fetchNasaGeosCfSlice(location.latitude, location.longitude)
+            } catch (nasaError: Throwable) {
+                LogHelper.log(
+                    msg = "NASA GEOS-CF fallback to Open-Meteo CAMS: ${nasaError.message}"
+                )
+                fetchOpenMeteoCamsFallback(location.latitude, location.longitude)
             }
+            WeatherWrapper(airQuality = airQuality)
         }.onErrorResumeNext { error ->
             Observable.just(
                 WeatherWrapper(
@@ -98,7 +97,70 @@ class NasaGeosCfAqiService @Inject constructor(
         }
     }
 
+    private fun fetchNasaGeosCfSlice(latitude: Double, longitude: Double): AirQualityWrapper {
+        val nowMs = System.currentTimeMillis()
+        val probeStartMs = runCatching {
+            val probeUrl = NasaGeosCfAsciiParser.buildTimeProbeUrl(latitude, longitude)
+            executeGet(probeClient, probeUrl, "text/plain, */*").let { body ->
+                NasaGeosCfAsciiParser.parseProbeStartEpochMs(body)
+            }
+        }.getOrNull()
+
+        val startIdx = if (probeStartMs != null) {
+            (((nowMs - probeStartMs) / 3_600_000L).toInt() - 12).coerceIn(0, 71)
+        } else {
+            0
+        }
+        val endIdx = (startIdx + SLICE_HOURS - 1).coerceAtMost(119)
+
+        val requestUrl = NasaGeosCfAsciiParser.buildAsciiUrl(
+            latitude = latitude,
+            longitude = longitude,
+            startStep = startIdx,
+            endStep = endIdx
+        )
+        val body = executeGet(boundedClient, requestUrl, "text/plain, */*")
+        val airQuality = NasaGeosCfAsciiParser.parse(body, nowEpochMs = nowMs)
+        if (airQuality.hourlyForecast.isNullOrEmpty() || airQuality.current == null) {
+            throw IOException("NASA GEOS-CF OPeNDAP returned empty air quality forecast")
+        }
+        return airQuality
+    }
+
+    private fun fetchOpenMeteoCamsFallback(latitude: Double, longitude: Double): AirQualityWrapper {
+        val url = String.format(
+            Locale.US,
+            "https://air-quality-api.open-meteo.com/v1/air-quality" +
+                "?latitude=%.4f&longitude=%.4f" +
+                "&hourly=pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone" +
+                "&current=pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone" +
+                "&forecast_days=5&timeformat=unixtime&timezone=GMT",
+            latitude,
+            longitude
+        )
+        val body = executeGet(probeClient, url, "application/json")
+        val fallback = NasaGeosCfAsciiParser.parseOpenMeteoAirQualityFallback(body)
+        if (fallback.hourlyForecast.isNullOrEmpty() && fallback.current == null) {
+            throw IOException("Open-Meteo CAMS fallback returned empty air quality data")
+        }
+        return fallback
+    }
+
+    private fun executeGet(client: OkHttpClient, url: String, accept: String): String {
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept", accept)
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("HTTP ${response.code} for $url")
+            }
+            return response.body.string()
+        }
+    }
+
     companion object {
-        private const val DEFAULT_FORECAST_HOURS = 120
+        private const val SLICE_HOURS = 48
     }
 }

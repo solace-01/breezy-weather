@@ -4,17 +4,21 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import dagger.hilt.android.AndroidEntryPoint
 import org.breezyweather.common.activities.BreezyActivity
 
 @AndroidEntryPoint
 class ModelCompareActivity : BreezyActivity() {
 
+    private val compareViewModel: ModelCompareViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             ModelCompareScreen(
-                onBackPressed = { finish() }
+                onBackPressed = { finish() },
+                compareViewModel = compareViewModel
             )
         }
     }

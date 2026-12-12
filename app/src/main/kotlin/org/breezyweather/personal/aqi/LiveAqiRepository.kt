@@ -4,9 +4,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -14,10 +16,11 @@ import javax.inject.Singleton
 
 /**
  * Multi-provider aggregator for real-time nearby AQI stations:
+ * - AirGradient (always enabled, keyless global open monitors)
  * - Sensor.Community (always enabled, keyless)
  * - WAQI / AQICN (optional token)
  * - OpenAQ v3 (optional API key)
- * - IQAir AirVisual (optional API key)
+ * - IQAir AirVisual (optional API key, uses `/v2/nearest_city` compatible with free Community keys)
  */
 @Singleton
 class LiveAqiRepository @Inject constructor(
@@ -28,10 +31,14 @@ class LiveAqiRepository @Inject constructor(
     private val boundedClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .callTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
             .build()
     }
+
+    @Volatile
+    private var airGradientCache: Pair<Long, String>? = null
+    private val airGradientLock = Any()
 
     suspend fun getLiveAqi(
         latitude: Double,
@@ -51,6 +58,7 @@ class LiveAqiRepository @Inject constructor(
         val iqAirKey = configSource.getIqAirKeyOrDefault()
 
         val queriedProviders = buildList {
+            add(LiveAqiProvider.AIRGRADIENT)
             add(LiveAqiProvider.SENSOR_COMMUNITY)
             if (waqiToken.isNotBlank()) add(LiveAqiProvider.WAQI)
             if (openAqKey.isNotBlank()) add(LiveAqiProvider.OPENAQ)
@@ -59,6 +67,13 @@ class LiveAqiRepository @Inject constructor(
 
         val results: List<Pair<LiveAqiProvider, Result<List<LiveAqiStationReading>>>> = coroutineScope {
             val jobs = buildList {
+                add(
+                    async(Dispatchers.IO) {
+                        LiveAqiProvider.AIRGRADIENT to runCatching {
+                            fetchAirGradient(latitude, longitude, fallbackRadiusKm, forceRefresh)
+                        }
+                    }
+                )
                 add(
                     async(Dispatchers.IO) {
                         LiveAqiProvider.SENSOR_COMMUNITY to runCatching {
@@ -99,9 +114,13 @@ class LiveAqiRepository @Inject constructor(
 
         val allCandidates = mutableListOf<LiveAqiStationReading>()
         val failedProviders = mutableListOf<LiveAqiProvider>()
+        val providerErrors = linkedMapOf<LiveAqiProvider, String>()
         results.forEach { (provider, result) ->
             result.onSuccess { allCandidates.addAll(it) }
-                .onFailure { failedProviders.add(provider) }
+                .onFailure { err ->
+                    failedProviders.add(provider)
+                    providerErrors[provider] = err.message?.takeIf { it.isNotBlank() } ?: "Request failed"
+                }
         }
 
         if (failedProviders.size == queriedProviders.size) {
@@ -122,7 +141,8 @@ class LiveAqiRepository @Inject constructor(
             usedRadiusKm = usedRadiusKm,
             stations = selectedStations,
             queriedProviders = queriedProviders,
-            failedProviders = failedProviders
+            failedProviders = failedProviders,
+            providerErrors = providerErrors
         )
 
         if (selectedStations.isNotEmpty() || failedProviders.size < queriedProviders.size) {
@@ -130,6 +150,39 @@ class LiveAqiRepository @Inject constructor(
         }
 
         return snapshot
+    }
+
+    private fun fetchAirGradient(
+        latitude: Double,
+        longitude: Double,
+        fallbackRadiusKm: Int,
+        forceRefresh: Boolean,
+    ): List<LiveAqiStationReading> {
+        val now = System.currentTimeMillis()
+        val cached = airGradientCache
+        val ttl = if (forceRefresh) AIRGRADIENT_FORCE_MIN_AGE_MS else AIRGRADIENT_CACHE_TTL_MS
+        val body = if (cached != null && now - cached.first in 0L until ttl) {
+            cached.second
+        } else {
+            synchronized(airGradientLock) {
+                val again = airGradientCache
+                val innerNow = System.currentTimeMillis()
+                if (again != null && innerNow - again.first in 0L until ttl) {
+                    again.second
+                } else {
+                    val fresh = executeGet(AIRGRADIENT_CURRENT_URL)
+                    airGradientCache = innerNow to fresh
+                    fresh
+                }
+            }
+        }
+
+        return LiveAqiProviderParsers.parseAirGradient(
+            jsonBody = body,
+            targetLat = latitude,
+            targetLon = longitude,
+            maxRadiusKm = fallbackRadiusKm.toDouble()
+        )
     }
 
     private fun fetchSensorCommunity(
@@ -175,17 +228,23 @@ class LiveAqiRepository @Inject constructor(
         token: String,
     ): List<LiveAqiStationReading> {
         val readings = mutableListOf<LiveAqiStationReading>()
+        val encodedToken = URLEncoder.encode(token, "UTF-8")
+        var lastApiError: String? = null
+        var lastThrowable: Throwable? = null
 
         val feedUrl = String.format(
             Locale.US,
             "https://api.waqi.info/feed/geo:%.4f;%.4f/?token=%s",
             latitude,
             longitude,
-            token
+            encodedToken
         )
-        runCatching { executeGet(feedUrl) }.getOrNull()?.let { body ->
-            LiveAqiProviderParsers.parseWaqiFeed(body, latitude, longitude)?.let { readings.add(it) }
-        }
+        runCatching { executeGet(feedUrl) }
+            .onSuccess { body ->
+                LiveAqiProviderParsers.parseWaqiFeed(body, latitude, longitude)?.let { readings.add(it) }
+                    ?: LiveAqiProviderParsers.extractWaqiError(body)?.let { lastApiError = it }
+            }
+            .onFailure { lastThrowable = it }
 
         val bbox = AqiGeoAndScaleUtils.boundingBox(latitude, longitude, fallbackRadiusKm.toDouble())
         val boundsUrl = String.format(
@@ -195,16 +254,26 @@ class LiveAqiRepository @Inject constructor(
             bbox.minLon,
             bbox.maxLat,
             bbox.maxLon,
-            token
+            encodedToken
         )
-        runCatching { executeGet(boundsUrl) }.getOrNull()?.let { body ->
-            readings.addAll(LiveAqiProviderParsers.parseWaqiBounds(body, latitude, longitude))
-        }
+        runCatching { executeGet(boundsUrl) }
+            .onSuccess { body ->
+                val parsed = LiveAqiProviderParsers.parseWaqiBounds(body, latitude, longitude)
+                if (parsed.isNotEmpty()) {
+                    readings.addAll(parsed)
+                } else if (lastApiError == null) {
+                    LiveAqiProviderParsers.extractWaqiError(body)?.let { lastApiError = it }
+                }
+            }
+            .onFailure { if (lastThrowable == null) lastThrowable = it }
 
         if (readings.isEmpty()) {
-            // Re-verify feed directly if both failed due to network error so failure is tracked
-            val body = executeGet(feedUrl)
-            LiveAqiProviderParsers.parseWaqiFeed(body, latitude, longitude)?.let { readings.add(it) }
+            if (!lastApiError.isNullOrBlank()) {
+                throw IOException(lastApiError)
+            }
+            if (lastThrowable != null) {
+                throw lastThrowable!!
+            }
         }
 
         return readings
@@ -247,18 +316,25 @@ class LiveAqiRepository @Inject constructor(
         longitude: Double,
         apiKey: String,
     ): List<LiveAqiStationReading> {
-        val url = String.format(
-            Locale.US,
-            "https://api.airvisual.com/v2/nearest_city?lat=%.4f&lon=%.4f&key=%s",
-            latitude,
-            longitude,
-            apiKey
-        )
+        // Free Community API keys support `/v2/nearest_city` (NOT `/v2/nearest_station`).
+        val url = "https://api.airvisual.com/v2/nearest_city".toHttpUrl().newBuilder()
+            .addQueryParameter("lat", String.format(Locale.US, "%.4f", latitude))
+            .addQueryParameter("lon", String.format(Locale.US, "%.4f", longitude))
+            .addQueryParameter("key", apiKey)
+            .build()
+            .toString()
+
+        val body = executeGet(url)
         val reading = LiveAqiProviderParsers.parseIqAirNearestCity(
-            executeGet(url),
+            body,
             latitude,
             longitude
         )
+        if (reading == null) {
+            LiveAqiProviderParsers.extractIqAirError(body)?.let { apiErr ->
+                throw IOException(apiErr)
+            }
+        }
         return listOfNotNull(reading)
     }
 
@@ -271,15 +347,23 @@ class LiveAqiRepository @Inject constructor(
         headers.forEach { (k, v) -> builder.header(k, v) }
 
         boundedClient.newCall(builder.build()).execute().use { response ->
+            val bodyStr = response.body.string()
             if (!response.isSuccessful) {
-                throw IOException("HTTP ${response.code} for $url")
+                val iqErr = LiveAqiProviderParsers.extractIqAirError(bodyStr)
+                val waqiErr = LiveAqiProviderParsers.extractWaqiError(bodyStr)
+                val detail = iqErr ?: waqiErr ?: "HTTP ${response.code}"
+                throw IOException(detail)
             }
-            return response.body.string()
+            return bodyStr
         }
     }
 
     companion object {
         private const val USER_AGENT = "BreezySolace/1.0"
         private const val MAX_OPENAQ_LOCATIONS_TO_QUERY = 4
+        private const val AIRGRADIENT_CURRENT_URL =
+            "https://api.airgradient.com/public/api/v1/world/locations/measures/current"
+        private const val AIRGRADIENT_CACHE_TTL_MS = 10L * 60_000L
+        private const val AIRGRADIENT_FORCE_MIN_AGE_MS = 60_000L
     }
 }

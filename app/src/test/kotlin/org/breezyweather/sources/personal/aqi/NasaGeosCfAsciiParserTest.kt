@@ -31,9 +31,11 @@ class NasaGeosCfAsciiParserTest {
         NasaGeosCfAsciiParser.lonToIndex(180.0) shouldBe 0
 
         val url = NasaGeosCfAsciiParser.buildAsciiUrl(14.11, 121.14, steps = 120)
-        url shouldContain "time[0:119]"
         url shouldContain "pm25_rh35[0:119][0:0][416:416][1205:1205]"
         url shouldContain "co[0:119][0:0][416:416][1205:1205]"
+
+        val probeUrl = NasaGeosCfAsciiParser.buildTimeProbeUrl(14.11, 121.14)
+        probeUrl shouldContain "pm25_rh35[0:0][0:0][416:416][1205:1205]"
     }
 
     @Test
@@ -97,5 +99,95 @@ class NasaGeosCfAsciiParserTest {
     fun `returns empty wrapper on blank or corrupt input`() {
         NasaGeosCfAsciiParser.parse("").hourlyForecast.orEmpty().shouldBeEmpty()
         NasaGeosCfAsciiParser.parse("Error { code = 400; };").hourlyForecast.orEmpty().shouldBeEmpty()
+    }
+
+    @Test
+    fun `parses real GDS response with blank lines between rows and repeated time blocks`() {
+        val realGdsSnippet = """
+            co, [3][1][1][1]
+            [0][0][0], 8.5507054E-8
+
+
+            [1][0][0], 8.8475645E-8
+
+
+            [2][0][0], 9.1444235E-8
+
+
+
+            time, [3]
+            739961.3958333334, 739961.4375, 739961.4791666666
+            lev, [1]
+            72.0
+            lat, [1]
+            14.0
+            lon, [1]
+            121.25
+            pm25_rh35, [3][1][1][1]
+            [0][0][0], 4.8046875
+
+
+            [1][0][0], 7.125
+
+
+            [2][0][0], 9.5
+
+
+
+            time, [3]
+            739961.3958333334, 739961.4375, 739961.4791666666
+            lev, [1]
+            72.0
+            lat, [1]
+            14.0
+            lon, [1]
+            121.25
+        """.trimIndent()
+
+        val probeMs = NasaGeosCfAsciiParser.parseProbeStartEpochMs(realGdsSnippet).shouldNotBeNull()
+        probeMs shouldBe ISO8601Utils.parse("2026-12-10T09:00:00Z").time
+
+        val nowMs = ISO8601Utils.parse("2026-12-10T11:20:00Z").time
+        val wrapper = NasaGeosCfAsciiParser.parse(realGdsSnippet, nowEpochMs = nowMs)
+
+        val hourly = wrapper.hourlyForecast.shouldNotBeNull()
+        hourly shouldHaveSize 3
+        hourly[ISO8601Utils.parse("2026-12-10T10:00:00Z")].shouldNotBeNull()
+            .pM25?.inMicrogramsPerCubicMeter.shouldNotBeNull() shouldBe (7.0 plusOrMinus 0.01)
+        hourly[ISO8601Utils.parse("2026-12-10T11:00:00Z")].shouldNotBeNull()
+            .pM25?.inMicrogramsPerCubicMeter.shouldNotBeNull() shouldBe (10.0 plusOrMinus 0.01)
+
+        val current = wrapper.current.shouldNotBeNull()
+        current.pM25?.inMicrogramsPerCubicMeter.shouldNotBeNull() shouldBe (10.0 plusOrMinus 0.01)
+        current.getIndex().shouldNotBeNull()
+    }
+
+    @Test
+    fun `parses Open-Meteo CAMS air quality fallback JSON`() {
+        val jsonBody = """
+            {
+              "current": {
+                "pm2_5": 11.4,
+                "pm10": 23.8,
+                "carbon_monoxide": 210.0,
+                "nitrogen_dioxide": 6.5,
+                "sulphur_dioxide": 2.1,
+                "ozone": 42.0
+              },
+              "hourly": {
+                "time": [1796947200, 1796950800],
+                "pm2_5": [10.2, 12.6],
+                "pm10": [20.0, 25.0],
+                "carbon_monoxide": [200.0, 220.0],
+                "nitrogen_dioxide": [5.0, 7.0],
+                "sulphur_dioxide": [2.0, 2.5],
+                "ozone": [40.0, 44.0]
+              }
+            }
+        """.trimIndent()
+
+        val wrapper = NasaGeosCfAsciiParser.parseOpenMeteoAirQualityFallback(jsonBody)
+        wrapper.current.shouldNotBeNull().getIndex().shouldNotBeNull()
+        wrapper.hourlyForecast.shouldNotBeNull() shouldHaveSize 2
     }
 }

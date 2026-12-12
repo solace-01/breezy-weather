@@ -8,7 +8,12 @@ import breezyweather.domain.source.SourceFeature
 import breezyweather.domain.weather.wrappers.WeatherWrapper
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.reactivex.rxjava3.core.Observable
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.breezyweather.BuildConfig
 import org.breezyweather.R
 import org.breezyweather.common.preference.EditTextPreference
@@ -21,13 +26,17 @@ import org.breezyweather.domain.settings.SourceConfigStore
 import retrofit2.Converter
 import retrofit2.Retrofit
 import retrofit2.adapter.rxjava3.RxJava3CallAdapterFactory
+import java.io.IOException
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Named
 
 /**
- * PAGASA PANaHON (Atmo AI) weather source backed by the Option B Cloudflare Worker proxy.
+ * Zero-config PAGASA PANaHON (Atmo AI / ECMWF) weather source.
+ * By default fetches directly from `https://panahon.gov.ph/` with an automatic on-device session
+ * and CSRF handshake; optionally supports an Option B proxy URL override in settings.
  */
 class PanahonAtmoService @Inject constructor(
     @ApplicationContext context: Context,
@@ -62,13 +71,65 @@ class PanahonAtmoService @Inject constructor(
         )
     )
 
+    private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
+
+    private val inMemoryCookieJar = object : CookieJar {
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            if (cookies.isEmpty()) return
+            val key = url.host
+            val merged = ConcurrentHashMap.newKeySet<String>()
+            val existing = cookieStore[key].orEmpty()
+            val updated = mutableListOf<Cookie>()
+            for (cookie in cookies) {
+                if (cookie.expiresAt > System.currentTimeMillis()) {
+                    merged.add(cookie.name)
+                    updated.add(cookie)
+                }
+            }
+            for (old in existing) {
+                if (old.name !in merged && old.expiresAt > System.currentTimeMillis()) {
+                    updated.add(old)
+                }
+            }
+            cookieStore[key] = updated
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            val now = System.currentTimeMillis()
+            val list = cookieStore[url.host] ?: return emptyList()
+            val valid = list.filter { it.expiresAt > now }
+            if (valid.size != list.size) {
+                cookieStore[url.host] = valid.toMutableList()
+            }
+            return valid
+        }
+    }
+
     private val boundedClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
             .build()
     }
+
+    private val directClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .cookieJar(inMemoryCookieJar)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private data class CachedSession(
+        val meta: PanahonSessionMeta,
+        val fetchedAtMs: Long,
+    )
+
+    @Volatile
+    private var cachedSession: CachedSession? = null
+    private val sessionLock = Any()
 
     @Volatile
     private var cachedApiPair: Pair<String, PanahonAtmoApi>? = null
@@ -102,19 +163,24 @@ class PanahonAtmoService @Inject constructor(
         location: Location,
         requestedFeatures: List<SourceFeature>,
     ): Observable<WeatherWrapper> {
-        val rawProxyUrl = getProxyUrlOrDefault()
-        val normalizedUrl = normalizeBaseUrl(rawProxyUrl)
-        if (normalizedUrl == null) {
-            val error = IllegalStateException("PANaHON proxy URL is not configured")
-            return Observable.just(
-                WeatherWrapper(
-                    failedFeatures = requestedFeatures.associateWith { error }
-                )
-            )
+        val activeModel = selectedModel.ifBlank { DEFAULT_MODEL }
+        val normalizedProxyUrl = normalizeBaseUrl(getProxyUrlOrDefault())
+
+        if (normalizedProxyUrl != null) {
+            return requestViaProxy(normalizedProxyUrl, location, activeModel, requestedFeatures)
         }
 
+        return requestDirect(location, activeModel, requestedFeatures)
+    }
+
+    private fun requestViaProxy(
+        proxyBaseUrl: String,
+        location: Location,
+        activeModel: String,
+        requestedFeatures: List<SourceFeature>,
+    ): Observable<WeatherWrapper> {
         val api = try {
-            getApi(normalizedUrl)
+            getApi(proxyBaseUrl)
         } catch (t: Throwable) {
             return Observable.just(
                 WeatherWrapper(
@@ -124,7 +190,6 @@ class PanahonAtmoService @Inject constructor(
         }
 
         val proxyKey = getProxyKeyOrDefault().ifBlank { null }
-        val activeModel = selectedModel.ifBlank { DEFAULT_MODEL }
 
         return api.getForecast(
             lat = location.latitude,
@@ -136,23 +201,7 @@ class PanahonAtmoService @Inject constructor(
                 response = response,
                 timeZone = location.timeZone
             )
-            WeatherWrapper(
-                dailyForecast = if (SourceFeature.FORECAST in requestedFeatures) {
-                    converted.dailyForecast
-                } else {
-                    null
-                },
-                hourlyForecast = if (SourceFeature.FORECAST in requestedFeatures) {
-                    converted.hourlyForecast
-                } else {
-                    null
-                },
-                current = if (SourceFeature.CURRENT in requestedFeatures) {
-                    converted.current
-                } else {
-                    null
-                }
-            )
+            filterRequestedFeatures(converted, requestedFeatures)
         }.onErrorResumeNext { error ->
             Observable.just(
                 WeatherWrapper(
@@ -161,6 +210,176 @@ class PanahonAtmoService @Inject constructor(
             )
         }
     }
+
+    private fun requestDirect(
+        location: Location,
+        activeModel: String,
+        requestedFeatures: List<SourceFeature>,
+    ): Observable<WeatherWrapper> {
+        return Observable.fromCallable {
+            val rawJson = fetchDirectWithRetry(
+                latitude = location.latitude,
+                longitude = location.longitude,
+                model = activeModel
+            )
+            val converted = PanahonAtmoConverter.convertDirectJson(
+                rawJson = rawJson,
+                timeZone = location.timeZone
+            )
+            filterRequestedFeatures(converted, requestedFeatures)
+        }.onErrorResumeNext { error ->
+            Observable.just(
+                WeatherWrapper(
+                    failedFeatures = requestedFeatures.associateWith { error }
+                )
+            )
+        }
+    }
+
+    private fun fetchDirectWithRetry(
+        latitude: Double,
+        longitude: Double,
+        model: String,
+    ): String {
+        val firstMeta = ensureSession(forceRefresh = false)
+        val firstAttempt = executeDirectForecast(latitude, longitude, model, firstMeta)
+        if (firstAttempt.isSuccess) {
+            return firstAttempt.getOrThrow()
+        }
+
+        val err = firstAttempt.exceptionOrNull()
+        if (err is SessionRejectedException) {
+            invalidateSession()
+            val refreshedMeta = ensureSession(forceRefresh = true)
+            return executeDirectForecast(latitude, longitude, model, refreshedMeta).getOrThrow()
+        }
+        throw err ?: IOException("PANaHON direct fetch failed")
+    }
+
+    private fun ensureSession(forceRefresh: Boolean): PanahonSessionMeta {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            cachedSession?.let { cached ->
+                if (now - cached.fetchedAtMs in 0L until SESSION_TTL_MS) {
+                    return cached.meta
+                }
+            }
+        }
+
+        synchronized(sessionLock) {
+            val currentTime = System.currentTimeMillis()
+            if (!forceRefresh) {
+                cachedSession?.let { cached ->
+                    if (currentTime - cached.fetchedAtMs in 0L until SESSION_TTL_MS) {
+                        return cached.meta
+                    }
+                }
+            } else {
+                cookieStore.clear()
+                cachedSession = null
+            }
+
+            val req = Request.Builder()
+                .url(PANAHON_HOME_URL)
+                .header("User-Agent", BROWSER_USER_AGENT)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .get()
+                .build()
+
+            directClient.newCall(req).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("PANaHON homepage HTTP ${response.code}")
+                }
+                val html = response.body.string()
+                val parsed = PanahonAtmoSessionParser.parseHomepageHtml(html)
+                    ?: throw IOException("PANaHON homepage missing CSRF/session metadata")
+                cachedSession = CachedSession(parsed, System.currentTimeMillis())
+                return parsed
+            }
+        }
+    }
+
+    private fun invalidateSession() {
+        synchronized(sessionLock) {
+            cachedSession = null
+            cookieStore.clear()
+        }
+    }
+
+    private fun executeDirectForecast(
+        latitude: Double,
+        longitude: Double,
+        model: String,
+        meta: PanahonSessionMeta,
+    ): Result<String> {
+        val urlBuilder = PANAHON_FORECAST_URL.toHttpUrl().newBuilder()
+            .addQueryParameter("lat", latitude.toString())
+            .addQueryParameter("lon", longitude.toString())
+            .addQueryParameter("model", model)
+            .addQueryParameter("token", meta.csrfToken)
+
+        PanahonAtmoSessionParser.resolveInitForModel(meta, model)?.let { initIso ->
+            urlBuilder.addQueryParameter("init", initIso)
+        }
+
+        val req = Request.Builder()
+            .url(urlBuilder.build())
+            .header("User-Agent", BROWSER_USER_AGENT)
+            .header("Referer", PANAHON_HOME_URL)
+            .header("Origin", PANAHON_ORIGIN)
+            .header("X-Requested-With", "XMLHttpRequest")
+            .header("Accept", "application/json, text/javascript, */*; q=0.01")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .get()
+            .build()
+
+        return runCatching {
+            directClient.newCall(req).execute().use { response ->
+                if (response.code == 401 || response.code == 403 || response.code == 419) {
+                    throw SessionRejectedException("PANaHON session rejected HTTP ${response.code}")
+                }
+                if (!response.isSuccessful) {
+                    throw IOException("PANaHON forecast HTTP ${response.code}")
+                }
+                val contentType = response.header("Content-Type").orEmpty()
+                val body = response.body.string()
+                val trimmed = body.trimStart()
+                if (!contentType.contains("json", ignoreCase = true) && !trimmed.startsWith("{")) {
+                    throw SessionRejectedException("PANaHON returned non-JSON payload")
+                }
+                if (trimmed.contains("\"success\":false")) {
+                    throw SessionRejectedException("PANaHON returned success=false")
+                }
+                body
+            }
+        }
+    }
+
+    private fun filterRequestedFeatures(
+        converted: WeatherWrapper,
+        requestedFeatures: List<SourceFeature>,
+    ): WeatherWrapper {
+        return WeatherWrapper(
+            dailyForecast = if (SourceFeature.FORECAST in requestedFeatures) {
+                converted.dailyForecast
+            } else {
+                null
+            },
+            hourlyForecast = if (SourceFeature.FORECAST in requestedFeatures) {
+                converted.hourlyForecast
+            } else {
+                null
+            },
+            current = if (SourceFeature.CURRENT in requestedFeatures) {
+                converted.current
+            } else {
+                null
+            }
+        )
+    }
+
+    private class SessionRejectedException(message: String) : IOException(message)
 
     // CONFIG
     private val config = SourceConfigStore(context, id)
@@ -198,18 +417,25 @@ class PanahonAtmoService @Inject constructor(
     }
 
     override val isConfigured: Boolean
-        get() = normalizeBaseUrl(getProxyUrlOrDefault()) != null
+        get() = true
 
     override val isRestricted: Boolean
         get() = false
 
     override fun getPreferences(context: Context): List<Preference> {
         return listOf(
+            ListPreference(
+                titleId = R.string.personal_panahon_model,
+                valueArrayId = R.array.personal_panahon_model_values,
+                nameArrayId = R.array.personal_panahon_model_names,
+                selectedKey = selectedModel,
+                onValueChanged = { selectedModel = it }
+            ),
             EditTextPreference(
                 titleId = R.string.personal_panahon_proxy_url,
                 summary = { c, content ->
                     content.trim().ifEmpty {
-                        c.getString(R.string.personal_source_not_configured)
+                        c.getString(R.string.personal_panahon_direct_default)
                     }
                 },
                 content = proxyUrl,
@@ -230,18 +456,17 @@ class PanahonAtmoService @Inject constructor(
                 },
                 content = proxyKey,
                 onValueChanged = { proxyKey = it }
-            ),
-            ListPreference(
-                titleId = R.string.personal_panahon_model,
-                valueArrayId = R.array.personal_panahon_model_values,
-                nameArrayId = R.array.personal_panahon_model_names,
-                selectedKey = selectedModel,
-                onValueChanged = { selectedModel = it }
             )
         )
     }
 
     companion object {
+        private const val PANAHON_ORIGIN = "https://panahon.gov.ph"
+        private const val PANAHON_HOME_URL = "https://panahon.gov.ph/"
+        private const val PANAHON_FORECAST_URL = "https://panahon.gov.ph/api/v1/tiles/point/forecast"
+        private const val BROWSER_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        private const val SESSION_TTL_MS = 45L * 60L * 1000L
         private const val DEFAULT_MODEL = "atmo"
         private val HTTPS_URL_REGEX = Regex("^https://[^\\s]+$")
     }

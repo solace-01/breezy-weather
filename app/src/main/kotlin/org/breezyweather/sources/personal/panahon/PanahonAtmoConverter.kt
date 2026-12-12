@@ -13,6 +13,14 @@ import breezyweather.domain.weather.wrappers.HalfDayWrapper
 import breezyweather.domain.weather.wrappers.HourlyWrapper
 import breezyweather.domain.weather.wrappers.TemperatureWrapper
 import breezyweather.domain.weather.wrappers.WeatherWrapper
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import org.breezyweather.common.utils.ISO8601Utils
 import org.breezyweather.sources.personal.panahon.json.PanahonAtmoHourly
 import org.breezyweather.sources.personal.panahon.json.PanahonAtmoResponse
@@ -20,6 +28,7 @@ import org.breezyweather.unit.precipitation.Precipitation.Companion.millimeters
 import org.breezyweather.unit.ratio.Ratio.Companion.percent
 import org.breezyweather.unit.speed.Speed.Companion.metersPerSecond
 import org.breezyweather.unit.temperature.Temperature.Companion.celsius
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -36,6 +45,12 @@ import kotlin.math.hypot
 object PanahonAtmoConverter {
 
     private val HAS_TZ_REGEX = Regex(".*([Zz]|[+-]\\d{2}:?\\d{2})$")
+    private val MANILA_TIMEZONE: TimeZone = TimeZone.getTimeZone("Asia/Manila")
+    private val directJson = Json {
+        ignoreUnknownKeys = true
+        explicitNulls = false
+        isLenient = true
+    }
 
     fun convert(
         response: PanahonAtmoResponse,
@@ -52,6 +67,218 @@ object PanahonAtmoConverter {
             hourlyForecast = hourlyList,
             current = buildCurrent(hourlyList, nowEpochMs)
         )
+    }
+
+    /**
+     * Parses either direct `panahon.gov.ph` columnar JSON (`data: { heat_index: [...], ... }`)
+     * or normalized array JSON (`hourly`/`data: [...]`).
+     */
+    fun convertDirectJson(
+        rawJson: String,
+        timeZone: TimeZone,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): WeatherWrapper {
+        val root = runCatching {
+            directJson.decodeFromString(JsonObject.serializer(), rawJson)
+        }.getOrElse { err ->
+            throw IOException("PANaHON returned non-JSON response", err)
+        }
+
+        val success = (root["success"] as? JsonPrimitive)?.booleanOrNull
+        if (success == false) {
+            throw IOException("PANaHON endpoint returned success=false")
+        }
+
+        val dataElement = root["data"]
+        if (dataElement is JsonArray || root["hourly"] is JsonArray) {
+            val response = directJson.decodeFromString(PanahonAtmoResponse.serializer(), rawJson)
+            return convert(response, timeZone, nowEpochMs)
+        }
+
+        val dataObj = dataElement as? JsonObject
+            ?: throw IOException("PANaHON JSON missing data object")
+
+        val hourlyList = parseColumnarData(dataObj)
+        if (hourlyList.isEmpty()) {
+            throw IOException("PANaHON returned empty hourly forecast")
+        }
+
+        return WeatherWrapper(
+            dailyForecast = buildDailyList(hourlyList, timeZone),
+            hourlyForecast = hourlyList,
+            current = buildCurrent(hourlyList, nowEpochMs)
+        )
+    }
+
+    private fun parseColumnarData(dataObj: JsonObject): List<HourlyWrapper> {
+        data class MutableSlot(
+            val date: Date,
+            var tempC: Double? = null,
+            var heatIndexC: Double? = null,
+            var dewPointC: Double? = null,
+            var rhPct: Double? = null,
+            var rainMm: Double? = null,
+            var windSpeedMs: Double? = null,
+            var windDirDeg: Double? = null,
+            var icon: String? = null,
+        )
+
+        val slotsByHourMs = LinkedHashMap<Long, MutableSlot>()
+        val exactHourRainByHourMs = HashMap<Long, Double>()
+        val subHourMaxRainByHourMs = HashMap<Long, Double>()
+        val exactHourSlotTimeSet = HashSet<Long>()
+
+        fun forEachEntry(
+            keys: List<String>,
+            consumer: (hourEpochMs: Long, isExactHour: Boolean, value: JsonElement) -> Unit,
+        ) {
+            val arr = keys.firstNotNullOfOrNull { dataObj[it] as? JsonArray } ?: return
+            for (elem in arr) {
+                val obj = elem as? JsonObject ?: continue
+                val forecastAt = (obj["forecast_at"] as? JsonPrimitive)?.contentOrNull ?: continue
+                val rawDate = parseManilaDateTime(forecastAt) ?: continue
+                val rawMs = rawDate.time
+                val hourMs = Math.floorDiv(rawMs, 3_600_000L) * 3_600_000L
+                val isExactHour = (rawMs % 3_600_000L) == 0L
+                val value = obj["value"] ?: continue
+                slotsByHourMs.getOrPut(hourMs) { MutableSlot(Date(hourMs)) }
+                consumer(hourMs, isExactHour, value)
+            }
+        }
+
+        forEachEntry(listOf("temperature", "temp", "air_temperature")) { hourMs, isExact, value ->
+            val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() } ?: return@forEachEntry
+            val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
+            if (isExact || slot.tempC == null) {
+                slot.tempC = d
+            }
+        }
+
+        forEachEntry(listOf("heat_index", "apparent_temperature")) { hourMs, isExact, value ->
+            val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() } ?: return@forEachEntry
+            val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
+            if (isExact || slot.heatIndexC == null) {
+                slot.heatIndexC = d
+            }
+        }
+
+        forEachEntry(listOf("dew_point", "dpt")) { hourMs, isExact, value ->
+            val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() } ?: return@forEachEntry
+            val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
+            if (isExact || slot.dewPointC == null) {
+                slot.dewPointC = if (d > 150.0) d - 273.15 else d
+            }
+        }
+
+        forEachEntry(listOf("relative_humidity", "rh")) { hourMs, isExact, value ->
+            val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)
+                ?: return@forEachEntry
+            val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
+            if (isExact || slot.rhPct == null) {
+                slot.rhPct = d
+            }
+        }
+
+        forEachEntry(listOf("accumulated_rain_1h", "rain", "precipitation")) { hourMs, isExact, value ->
+            val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() }?.coerceAtLeast(0.0)
+                ?: return@forEachEntry
+            if (isExact) {
+                exactHourRainByHourMs[hourMs] = d
+                exactHourSlotTimeSet.add(hourMs)
+            } else {
+                val prev = subHourMaxRainByHourMs[hourMs]
+                if (prev == null || d > prev) {
+                    subHourMaxRainByHourMs[hourMs] = d
+                }
+            }
+        }
+
+        forEachEntry(listOf("wind_speed", "windSpeed")) { hourMs, isExact, value ->
+            val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() && it >= 0.0 }
+                ?: return@forEachEntry
+            val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
+            if (isExact || slot.windSpeedMs == null) {
+                slot.windSpeedMs = d
+            }
+        }
+
+        forEachEntry(listOf("wind_direction", "windDirection")) { hourMs, isExact, value ->
+            val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() }
+                ?.let { ((it % 360.0) + 360.0) % 360.0 }
+                ?: return@forEachEntry
+            val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
+            if (isExact || slot.windDirDeg == null) {
+                slot.windDirDeg = d
+            }
+        }
+
+        forEachEntry(listOf("icon")) { hourMs, isExact, value ->
+            val raw = (value as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return@forEachEntry
+            val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
+            if (isExact || slot.icon == null) {
+                slot.icon = raw
+            }
+        }
+
+        return slotsByHourMs.entries
+            .sortedBy { it.key }
+            .mapNotNull { (hourMs, slot) ->
+                val rainMm = if (hourMs in exactHourSlotTimeSet) {
+                    exactHourRainByHourMs[hourMs]
+                } else {
+                    subHourMaxRainByHourMs[hourMs]
+                }
+                val airTemp = slot.tempC ?: slot.heatIndexC
+                val feelsLikeTemp = slot.heatIndexC
+                val weatherCode = mapWeatherCode(slot.icon, null, rainMm)
+                val weatherText = defaultTextFromIcon(slot.icon)
+                val wind = if (slot.windSpeedMs != null || slot.windDirDeg != null) {
+                    Wind(
+                        degree = slot.windDirDeg,
+                        speed = slot.windSpeedMs?.metersPerSecond
+                    )
+                } else {
+                    null
+                }
+
+                if (airTemp == null && rainMm == null && wind == null && weatherCode == null) {
+                    return@mapNotNull null
+                }
+
+                HourlyWrapper(
+                    date = slot.date,
+                    weatherText = weatherText,
+                    weatherCode = weatherCode,
+                    temperature = airTemp?.let {
+                        TemperatureWrapper(
+                            temperature = it.celsius,
+                            feelsLike = feelsLikeTemp?.celsius
+                        )
+                    },
+                    precipitation = rainMm?.let {
+                        Precipitation(
+                            total = it.millimeters,
+                            rain = it.millimeters
+                        )
+                    },
+                    wind = wind,
+                    relativeHumidity = slot.rhPct?.percent,
+                    dewPoint = slot.dewPointC?.celsius
+                )
+            }
+    }
+
+    internal fun parseManilaDateTime(raw: String?): Date? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (HAS_TZ_REGEX.matches(trimmed) || trimmed.contains('T')) {
+            return parseIsoToDate(trimmed)
+        }
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
+            timeZone = MANILA_TIMEZONE
+            isLenient = false
+        }
+        return runCatching { fmt.parse(trimmed) }.getOrNull()
     }
 
     internal fun parseIsoToDate(raw: String?): Date? {
@@ -281,7 +508,11 @@ object PanahonAtmoConverter {
     }
 
     private fun defaultTextFromIcon(icon: String?): String? {
-        val cleaned = icon?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val cleaned = icon?.trim()
+            ?.removePrefix("icon-")
+            ?.removePrefix("icon_")
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
         return cleaned
             .replace('_', ' ')
             .replace('-', ' ')

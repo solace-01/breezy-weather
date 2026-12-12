@@ -118,6 +118,7 @@ import org.breezyweather.sources.pagasa.PagasaService
 // --- PERSONAL FORK HOOKUP ---
 import org.breezyweather.personal.aqi.LiveAqiConfigSource
 import org.breezyweather.sources.personal.aqi.NasaGeosCfAqiService
+import org.breezyweather.sources.personal.ecmwfaifs.EcmwfAifsService
 import org.breezyweather.sources.personal.googleweather.GoogleWeatherPersonalService
 import org.breezyweather.sources.personal.openmeteoensemble.OpenMeteoEnsembleService
 import org.breezyweather.sources.personal.panahon.PanahonAtmoService
@@ -215,6 +216,7 @@ class SourceManager @Inject constructor(
     vedurIsService: VedurIsService,
     wmoSevereWeatherService: WmoSevereWeatherService,
     // --- PERSONAL FORK HOOKUP ---
+    ecmwfAifsService: EcmwfAifsService,
     googleWeatherPersonalService: GoogleWeatherPersonalService,
     liveAqiConfigSource: LiveAqiConfigSource,
     nasaGeosCfAqiService: NasaGeosCfAqiService,
@@ -254,6 +256,7 @@ class SourceManager @Inject constructor(
         pirateWeatherService,
         wmoSevereWeatherService,
         // --- PERSONAL FORK HOOKUP ---
+        ecmwfAifsService,
         googleWeatherPersonalService,
         nasaGeosCfAqiService,
         openMeteoEnsembleService,

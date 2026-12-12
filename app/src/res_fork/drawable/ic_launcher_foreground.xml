@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Warm amber sun tucked behind the upper-right shoulder of the cloud -->
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M67,30.5A13.5,13.5 0,1 1,67 57.5A13.5,13.5 0,1 1,67 30.5Z" />
+    <path
+        android:fillColor="#FDE68A"
+        android:pathData="M67,34.5A9.5,9.5 0,1 1,67 53.5A9.5,9.5 0,1 1,67 34.5Z" />
+
+    <!-- Soft shadow beneath the cloud for depth on splash and launcher -->
+    <path
+        android:fillColor="#261E3A8A"
+        android:pathData="M37,75.5L69.5,75.5A10.5,10.5 0,0 0,69.5 54.5A14,14 0,0 0,43.5 50.5A12.5,12.5 0,0 0,37 75.5Z" />
+
+    <!-- Crisp minimalist white cloud inside 66dp safe zone -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37,73L69.5,73A10.5,10.5 0,0 0,69.5 52A14,14 0,0 0,43.5 48A12.5,12.5 0,0 0,37 73Z" />
+</vector>

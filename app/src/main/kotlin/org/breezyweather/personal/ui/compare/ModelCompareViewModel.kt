@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import breezyweather.data.location.LocationRepository
 import breezyweather.domain.location.model.Location
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +18,8 @@ import org.breezyweather.R
 import javax.inject.Inject
 
 data class ModelCompareUiState(
+    val isLoadingLocation: Boolean = true,
+    @StringRes val locationErrorRes: Int? = null,
     val location: Location? = null,
     val availableModels: List<CompareModelOption> = emptyList(),
     val selectedModelIds: List<String> = emptyList(),
@@ -45,27 +48,50 @@ class ModelCompareViewModel @Inject constructor(
         loadInitialLocation()
     }
 
+    fun retryLoadLocation() {
+        loadInitialLocation()
+    }
+
     private fun loadInitialLocation() {
         viewModelScope.launch {
-            val location = if (!formattedId.isNullOrEmpty()) {
-                locationRepository.getLocation(formattedId, withParameters = true)
-            } else {
-                null
-            } ?: locationRepository.getFirstLocation(withParameters = true)
-                ?: return@launch
+            _uiState.update { it.copy(isLoadingLocation = true, locationErrorRes = null) }
+            try {
+                val location = if (!formattedId.isNullOrEmpty()) {
+                    locationRepository.getLocation(formattedId, withParameters = true)
+                } else {
+                    null
+                } ?: locationRepository.getFirstLocation(withParameters = true)
 
-            val available = repository.getAvailableModels(location)
-            val defaults = repository.pickDefaultSelection(location, available)
+                if (location == null) {
+                    _uiState.value = ModelCompareUiState(
+                        isLoadingLocation = false,
+                        locationErrorRes = R.string.personal_compare_no_location
+                    )
+                    return@launch
+                }
 
-            _uiState.value = ModelCompareUiState(
-                location = location,
-                availableModels = available,
-                selectedModelIds = defaults,
-                windowAnchorEpochMs = System.currentTimeMillis()
-            )
+                val available = repository.getAvailableModels(location)
+                val defaults = repository.pickDefaultSelection(location, available)
 
-            defaults.forEach { compareId ->
-                fetchModelAsync(compareId, forceRefresh = false)
+                _uiState.value = ModelCompareUiState(
+                    isLoadingLocation = false,
+                    locationErrorRes = null,
+                    location = location,
+                    availableModels = available,
+                    selectedModelIds = defaults,
+                    windowAnchorEpochMs = System.currentTimeMillis()
+                )
+
+                defaults.forEach { compareId ->
+                    fetchModelAsync(compareId, forceRefresh = false)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                _uiState.value = ModelCompareUiState(
+                    isLoadingLocation = false,
+                    locationErrorRes = R.string.personal_compare_error_location
+                )
             }
         }
     }
@@ -98,6 +124,10 @@ class ModelCompareViewModel @Inject constructor(
     }
 
     fun refreshAll() {
+        if (_uiState.value.location == null) {
+            retryLoadLocation()
+            return
+        }
         val selected = _uiState.value.selectedModelIds
         _uiState.update { it.copy(windowAnchorEpochMs = System.currentTimeMillis(), bannerMessageRes = null) }
         selected.forEach { compareId ->
@@ -141,11 +171,19 @@ class ModelCompareViewModel @Inject constructor(
         }
 
         val job = viewModelScope.launch {
-            val result = repository.fetchModel(
-                location = location,
-                option = option,
-                forceRefresh = forceRefresh
-            )
+            val result = try {
+                repository.fetchModel(
+                    location = location,
+                    option = option,
+                    forceRefresh = forceRefresh
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                ModelFetchStatus.Error(
+                    t.localizedMessage?.takeIf { it.isNotBlank() } ?: "Failed to load"
+                )
+            }
             _uiState.update { current ->
                 current.copy(
                     modelStatuses = current.modelStatuses + (compareId to result)

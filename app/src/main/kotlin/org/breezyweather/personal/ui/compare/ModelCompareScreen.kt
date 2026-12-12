@@ -27,7 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -35,14 +35,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -65,8 +66,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import breezyweather.domain.location.model.Location
+import kotlinx.coroutines.CancellationException
 import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
 import com.patrykandpatrick.vico.compose.cartesian.CartesianDrawingContext
 import com.patrykandpatrick.vico.compose.cartesian.axis.Axis
@@ -101,7 +102,6 @@ import org.breezyweather.common.extensions.currentLocale
 import org.breezyweather.common.extensions.formatMeasure
 import org.breezyweather.common.extensions.formatPercent
 import org.breezyweather.common.extensions.getFormattedTime
-import org.breezyweather.common.extensions.getThemeColor
 import org.breezyweather.common.extensions.getWeek
 import org.breezyweather.common.extensions.is12Hour
 import org.breezyweather.common.extensions.setSystemBarStyle
@@ -134,7 +134,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun ModelCompareScreen(
     onBackPressed: () -> Unit,
-    compareViewModel: ModelCompareViewModel = viewModel(),
+    compareViewModel: ModelCompareViewModel,
 ) {
     val uiState by compareViewModel.uiState.collectAsState()
     val context = LocalContext.current
@@ -176,7 +176,7 @@ internal fun ModelCompareScreen(
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) { paddings ->
             val location = uiState.location
-            if (location == null) {
+            if (uiState.isLoadingLocation) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -184,6 +184,31 @@ internal fun ModelCompareScreen(
                         .padding(paddings)
                 ) {
                     CircularProgressIndicator()
+                }
+                return@Material3Scaffold
+            }
+
+            if (location == null) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(paddings)
+                        .padding(horizontal = 24.dp)
+                ) {
+                    Text(
+                        text = stringResource(
+                            uiState.locationErrorRes ?: R.string.personal_compare_no_location
+                        ),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(onClick = { compareViewModel.retryLoadLocation() }) {
+                        Text(stringResource(R.string.personal_compare_retry))
+                    }
                 }
                 return@Material3Scaffold
             }
@@ -315,38 +340,24 @@ private fun LocationAndHorizonHeader(
             modifier = Modifier.weight(1f)
         )
         Spacer(modifier = Modifier.width(12.dp))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
-        ) {
-            ToggleButton(
-                checked = selectedHorizon == CompareHorizon.HOURS_24,
-                onCheckedChange = { onSelectHorizon(CompareHorizon.HOURS_24) },
-                shapes = ButtonGroupDefaults.connectedLeadingButtonShapes()
-            ) {
-                if (selectedHorizon == CompareHorizon.HOURS_24) {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(ToggleButtonDefaults.IconSize)
+        SingleChoiceSegmentedButtonRow {
+            val horizons = CompareHorizon.entries
+            horizons.forEachIndexed { index, horizon ->
+                SegmentedButton(
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = horizons.size),
+                    onClick = { onSelectHorizon(horizon) },
+                    selected = selectedHorizon == horizon
+                ) {
+                    Text(
+                        stringResource(
+                            if (horizon == CompareHorizon.HOURS_24) {
+                                R.string.personal_compare_horizon_24h
+                            } else {
+                                R.string.personal_compare_horizon_48h
+                            }
+                        )
                     )
-                    Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
                 }
-                Text(stringResource(R.string.personal_compare_horizon_24h))
-            }
-            ToggleButton(
-                checked = selectedHorizon == CompareHorizon.HOURS_48,
-                onCheckedChange = { onSelectHorizon(CompareHorizon.HOURS_48) },
-                shapes = ButtonGroupDefaults.connectedTrailingButtonShapes()
-            ) {
-                if (selectedHorizon == CompareHorizon.HOURS_48) {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(ToggleButtonDefaults.IconSize)
-                    )
-                    Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
-                }
-                Text(stringResource(R.string.personal_compare_horizon_48h))
             }
         }
     }
@@ -524,41 +535,25 @@ private fun MetricTabsSection(
 
         if (selectedMetric == CompareMetric.PRECIPITATION) {
             Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                ToggleButton(
-                    checked = precipSubMode == PrecipSubMode.AMOUNT_MM,
-                    onCheckedChange = { onSelectPrecipSubMode(PrecipSubMode.AMOUNT_MM) },
-                    modifier = Modifier.weight(1f),
-                    shapes = ButtonGroupDefaults.connectedLeadingButtonShapes()
-                ) {
-                    if (precipSubMode == PrecipSubMode.AMOUNT_MM) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(ToggleButtonDefaults.IconSize)
+            val subModes = PrecipSubMode.entries
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                subModes.forEachIndexed { index, mode ->
+                    SegmentedButton(
+                        shape = SegmentedButtonDefaults.itemShape(index = index, count = subModes.size),
+                        onClick = { onSelectPrecipSubMode(mode) },
+                        selected = precipSubMode == mode,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            stringResource(
+                                if (mode == PrecipSubMode.AMOUNT_MM) {
+                                    R.string.personal_compare_precip_mm
+                                } else {
+                                    R.string.personal_compare_precip_prob
+                                }
+                            )
                         )
-                        Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
                     }
-                    Text(stringResource(R.string.personal_compare_precip_mm))
-                }
-                ToggleButton(
-                    checked = precipSubMode == PrecipSubMode.PROBABILITY_PCT,
-                    onCheckedChange = { onSelectPrecipSubMode(PrecipSubMode.PROBABILITY_PCT) },
-                    modifier = Modifier.weight(1f),
-                    shapes = ButtonGroupDefaults.connectedTrailingButtonShapes()
-                ) {
-                    if (precipSubMode == PrecipSubMode.PROBABILITY_PCT) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(ToggleButtonDefaults.IconSize)
-                        )
-                        Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
-                    }
-                    Text(stringResource(R.string.personal_compare_precip_prob))
                 }
             }
         }
@@ -624,9 +619,13 @@ private fun ComparisonChartCard(
     val activeSeries = remember(snapshot.alignedSeries) {
         snapshot.alignedSeries.filter { it.hourlyValues.isNotEmpty() }
     }
-    val hasDrawableChart = remember(activeSeries) {
-        activeSeries.any { it.hourlyValues.size >= 2 } &&
-            snapshot.windowEndMs > snapshot.windowStartMs
+    val drawableSeries = remember(activeSeries, convertFromCanonical) {
+        activeSeries.filter { seriesData ->
+            seriesData.hourlyValues.values.count { convertFromCanonical(it).isFinite() } >= 2
+        }
+    }
+    val hasDrawableChart = remember(drawableSeries, snapshot.windowStartMs, snapshot.windowEndMs) {
+        drawableSeries.isNotEmpty() && snapshot.windowEndMs > snapshot.windowStartMs
     }
 
     var scrubbedSlotMs: Long? by remember(snapshot) { mutableStateOf(null) }
@@ -675,7 +674,7 @@ private fun ComparisonChartCard(
                 }
             } else {
                 val (minY, maxY, yStep) = remember(
-                    activeSeries,
+                    drawableSeries,
                     metric,
                     precipSubMode,
                     temperatureUnit,
@@ -683,7 +682,7 @@ private fun ComparisonChartCard(
                     speedUnit
                 ) {
                     computeChartBounds(
-                        activeSeries = activeSeries,
+                        activeSeries = drawableSeries,
                         metric = metric,
                         precipSubMode = precipSubMode,
                         convert = convertFromCanonical,
@@ -693,24 +692,39 @@ private fun ComparisonChartCard(
                     )
                 }
 
-                val modelProducer = remember(activeSeries.size) { CartesianChartModelProducer() }
-                LaunchedEffect(activeSeries, convertFromCanonical) {
-                    if (activeSeries.isNotEmpty()) {
-                        modelProducer.runTransaction {
-                            lineModel {
-                                activeSeries.forEach { seriesData ->
-                                    series(
-                                        x = seriesData.hourlyValues.keys.toList(),
-                                        y = seriesData.hourlyValues.values.map(convertFromCanonical)
-                                    )
+                val modelProducer = remember { CartesianChartModelProducer() }
+                LaunchedEffect(drawableSeries, convertFromCanonical) {
+                    val prepared = drawableSeries.mapNotNull { seriesData ->
+                        val xs = mutableListOf<Long>()
+                        val ys = mutableListOf<Double>()
+                        seriesData.hourlyValues.forEach { (x, rawY) ->
+                            val y = convertFromCanonical(rawY)
+                            if (y.isFinite()) {
+                                xs.add(x)
+                                ys.add(y)
+                            }
+                        }
+                        if (xs.size >= 2) xs to ys else null
+                    }
+                    if (prepared.isNotEmpty()) {
+                        try {
+                            modelProducer.runTransaction {
+                                lineModel {
+                                    prepared.forEach { (xs, ys) ->
+                                        series(x = xs, y = ys)
+                                    }
                                 }
                             }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            // Guard against transient chart transaction cancellation/races.
                         }
                     }
                 }
 
                 val isLightTheme = ThemeManager.isLightTheme(context, location)
-                val lineColor = Color(context.getThemeColor(com.google.android.material.R.attr.colorOutline))
+                val lineColor = MaterialTheme.colorScheme.outlineVariant
                 val labelColor = colorResource(
                     if (isLightTheme) R.color.colorTextGrey else R.color.colorTextGrey2nd
                 )
@@ -735,22 +749,26 @@ private fun ComparisonChartCard(
                 }
 
                 val timeValueFormatter = CartesianValueFormatter { _, value, _ ->
-                    val date = Date(value.toLong())
-                    if (horizon == CompareHorizon.HOURS_48) {
-                        "${date.getWeek(location, context)} ${date.getFormattedTime(location, context, context.is12Hour)}"
+                    if (!value.isFinite()) {
+                        ""
                     } else {
-                        date.getFormattedTime(location, context, context.is12Hour)
+                        val date = Date(value.toLong())
+                        if (horizon == CompareHorizon.HOURS_48) {
+                            "${date.getWeek(location, context)} ${date.getFormattedTime(location, context, context.is12Hour)}"
+                        } else {
+                            date.getFormattedTime(location, context, context.is12Hour)
+                        }
                     }
                 }
 
                 val marker = rememberDefaultCartesianMarker(
                     label = rememberTextComponent(
                         style = TextStyle(
-                            color = Color(context.getThemeColor(com.google.android.material.R.attr.colorOnPrimary)),
+                            color = MaterialTheme.colorScheme.onPrimary,
                             textAlign = TextAlign.Center
                         ),
                         background = rememberShapeComponent(
-                            fill = Fill(Color(context.getThemeColor(androidx.appcompat.R.attr.colorPrimary))),
+                            fill = Fill(MaterialTheme.colorScheme.primary),
                             shape = RoundedCornerShape(50),
                             shadows = listOf(Shadow(radius = 4.dp, spread = 2.dp))
                         ),
@@ -763,7 +781,7 @@ private fun ComparisonChartCard(
                     guideline = rememberLineComponent(fill = Fill(labelColor)),
                     valueFormatter = remember(location, context) {
                         DefaultCartesianMarker.ValueFormatter { _, targets ->
-                            val x = targets.firstOrNull()?.x?.toLong()
+                            val x = targets.firstOrNull()?.x?.takeIf { it.isFinite() }?.toLong()
                             if (x != null) {
                                 val d = Date(x)
                                 "${d.getWeek(location, context)} · ${d.getFormattedTime(location, context, context.is12Hour)}"
@@ -774,8 +792,7 @@ private fun ComparisonChartCard(
                     }
                 )
 
-                val lines = activeSeries.map { seriesData ->
-                    val seriesColor = palette[seriesData.colorIndex % palette.size]
+                val paletteLines = palette.map { seriesColor ->
                     LineCartesianLayer.rememberLine(
                         fill = LineCartesianLayer.LineFill.single(Fill(seriesColor)),
                         areaFill = null,
@@ -783,11 +800,14 @@ private fun ComparisonChartCard(
                         interpolator = LineCartesianLayer.Interpolator.Sharp
                     )
                 }
+                val activeLines = drawableSeries.map { seriesData ->
+                    paletteLines[seriesData.colorIndex % paletteLines.size]
+                }
 
                 CartesianChartHost(
                     chart = rememberCartesianChart(
                         rememberLineCartesianLayer(
-                            lineProvider = LineCartesianLayer.LineProvider.series(lines),
+                            lineProvider = LineCartesianLayer.LineProvider.series(activeLines),
                             rangeProvider = CartesianLayerRangeProvider.fixed(
                                 minX = snapshot.windowStartMs.toDouble(),
                                 maxX = snapshot.windowEndMs.toDouble(),
@@ -799,7 +819,9 @@ private fun ComparisonChartCard(
                         endAxis = VerticalAxis.rememberEnd(
                             line = rememberAxisLineComponent(fill = Fill(lineColor)),
                             label = rememberAxisLabelComponent(style = TextStyle(color = labelColor)),
-                            valueFormatter = { _, value, _ -> formatDisplayValue(value) },
+                            valueFormatter = { _, value, _ ->
+                                if (value.isFinite()) formatDisplayValue(value) else ""
+                            },
                             tick = rememberAxisTickComponent(fill = Fill(lineColor)),
                             guideline = rememberAxisGuidelineComponent(fill = Fill(lineColor)),
                             itemPlacer = remember(yStep) { VerticalAxis.ItemPlacer.step({ yStep }) }
@@ -1218,16 +1240,18 @@ private fun computeChartBounds(
     precipitationUnit: PrecipitationUnit,
     speedUnit: SpeedUnit,
 ): Triple<Double, Double, Double> {
-    val allDisplayValues = activeSeries.flatMap { it.hourlyValues.values }.map(convert)
+    val allDisplayValues = activeSeries.flatMap { it.hourlyValues.values }
+        .map(convert)
+        .filter { it.isFinite() }
     val rawMin = allDisplayValues.minOrNull() ?: 0.0
     val rawMax = allDisplayValues.maxOrNull() ?: 1.0
 
-    return when (metric) {
+    val (minY, maxY, rawStep) = when (metric) {
         CompareMetric.PRECIPITATION -> {
             if (precipSubMode == PrecipSubMode.PROBABILITY_PCT) {
                 Triple(0.0, 100.0, 20.0)
             } else {
-                val step = precipitationUnit.chartStep
+                val step = precipitationUnit.chartStep.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
                 val minCeiling = breezyweather.domain.weather.model.Precipitation.PRECIPITATION_HOURLY_HEAVY
                     .millimeters.toDouble(precipitationUnit)
                 val roundedMax = ceil(max(rawMax, minCeiling) / step) * step
@@ -1235,13 +1259,13 @@ private fun computeChartBounds(
             }
         }
         CompareMetric.TEMPERATURE -> {
-            val step = temperatureUnit.chartStep
-            val minY = floor(rawMin / step) * step
-            val maxY = ceil(rawMax / step) * step
-            Triple(minY, if (maxY <= minY) minY + step else maxY, step)
+            val step = temperatureUnit.chartStep.takeIf { it.isFinite() && it > 0.0 } ?: 5.0
+            val minBound = floor(rawMin / step) * step
+            val maxBound = ceil(rawMax / step) * step
+            Triple(minBound, if (maxBound <= minBound) minBound + step else maxBound, step)
         }
         CompareMetric.WIND -> {
-            val step = speedUnit.chartStep
+            val step = speedUnit.chartStep.takeIf { it.isFinite() && it > 0.0 } ?: 5.0
             val minCeiling = 15.0.metersPerSecond.toDouble(speedUnit)
             val roundedMax = ceil(max(rawMax, minCeiling) / step) * step
             Triple(0.0, max(roundedMax, step), step)
@@ -1257,6 +1281,10 @@ private fun computeChartBounds(
             Triple(0.0, roundedMax, step)
         }
     }
+    val safeStep = rawStep.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+    val safeMin = minY.takeIf { it.isFinite() } ?: 0.0
+    val safeMax = maxY.takeIf { it.isFinite() && it > safeMin } ?: (safeMin + safeStep)
+    return Triple(safeMin, safeMax, safeStep)
 }
 
 private fun formatCompareValue(

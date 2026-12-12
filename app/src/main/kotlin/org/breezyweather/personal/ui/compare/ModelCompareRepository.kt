@@ -5,6 +5,7 @@ import breezyweather.domain.location.model.Location
 import breezyweather.domain.source.SourceFeature
 import breezyweather.domain.weather.wrappers.WeatherWrapper
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.rx3.awaitFirst
 import kotlinx.coroutines.withContext
@@ -45,38 +46,40 @@ class ModelCompareRepository internal constructor(
         val options = mutableListOf<CompareModelOption>()
 
         for (source in weatherSources) {
-            if (source is RemovedSource) continue
-            if (source.id == "debug" || source.id == "naturalearth") continue
-            if (BuildConfig.FLAVOR == "freenet" && source is NonFreeNetSource) continue
+            runCatching {
+                if (source is RemovedSource) return@runCatching
+                if (source.id == "debug" || source.id == "naturalearth") return@runCatching
+                if (BuildConfig.FLAVOR == "freenet" && source is NonFreeNetSource) return@runCatching
 
-            val supportsForecast = source.supportedFeatures.containsKey(SourceFeature.FORECAST) &&
-                source.isFeatureSupportedForLocation(location, SourceFeature.FORECAST)
-            val supportsAqi = source.supportedFeatures.containsKey(SourceFeature.AIR_QUALITY) &&
-                source.isFeatureSupportedForLocation(location, SourceFeature.AIR_QUALITY)
+                val supportsForecast = source.supportedFeatures.containsKey(SourceFeature.FORECAST) &&
+                    source.isFeatureSupportedForLocation(location, SourceFeature.FORECAST)
+                val supportsAqi = source.supportedFeatures.containsKey(SourceFeature.AIR_QUALITY) &&
+                    source.isFeatureSupportedForLocation(location, SourceFeature.AIR_QUALITY)
 
-            if (!supportsForecast && !supportsAqi) continue
+                if (!supportsForecast && !supportsAqi) return@runCatching
 
-            val configured = (source !is ConfigurableSource) || source.isConfigured
-            options += CompareModelOption(
-                compareId = source.id,
-                sourceId = source.id,
-                displayName = source.name,
-                isConfigured = configured,
-                supportsForecast = supportsForecast,
-                supportsAirQuality = supportsAqi
-            )
-
-            // Expose a dedicated ECMWF IFS virtual option backed by Open-Meteo when Open-Meteo is present.
-            if (source.id == "openmeteo" && supportsForecast) {
+                val configured = (source !is ConfigurableSource) || source.isConfigured
                 options += CompareModelOption(
-                    compareId = ECMWF_VIRTUAL_COMPARE_ID,
-                    sourceId = "openmeteo",
-                    displayName = "ECMWF IFS (Open-Meteo)",
+                    compareId = source.id,
+                    sourceId = source.id,
+                    displayName = source.name,
                     isConfigured = configured,
-                    supportsForecast = true,
-                    supportsAirQuality = supportsAqi,
-                    parameterOverrides = mapOf("weatherModels" to "ecmwf_ifs025")
+                    supportsForecast = supportsForecast,
+                    supportsAirQuality = supportsAqi
                 )
+
+                // Expose a dedicated ECMWF IFS virtual option backed by Open-Meteo when Open-Meteo is present.
+                if (source.id == "openmeteo" && supportsForecast) {
+                    options += CompareModelOption(
+                        compareId = ECMWF_VIRTUAL_COMPARE_ID,
+                        sourceId = "openmeteo",
+                        displayName = "ECMWF IFS (Open-Meteo)",
+                        isConfigured = configured,
+                        supportsForecast = true,
+                        supportsAirQuality = supportsAqi,
+                        parameterOverrides = mapOf("weatherModels" to "ecmwf_ifs025")
+                    )
+                }
             }
         }
 
@@ -211,6 +214,8 @@ class ModelCompareRepository internal constructor(
             )
             cache[cacheKey(location, option.compareId)] = cached
             ModelFetchStatus.Loaded(cached, fromCache = false)
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             ModelFetchStatus.Error(
                 t.localizedMessage?.takeIf { it.isNotBlank() }
@@ -276,19 +281,21 @@ class ModelCompareRepository internal constructor(
         const val ECMWF_VIRTUAL_COMPARE_ID: String = "openmeteo_ecmwf_ifs"
 
         private val PRIORITY_MODEL_ORDER = listOf(
-            "panahon_atmo_personal",
+            "panahon_atmo",
+            "ecmwf_aifs_personal",
             "google_weather_personal",
             "openmeteo_ensemble_personal",
             "openmeteo",
             ECMWF_VIRTUAL_COMPARE_ID,
-            "nasa_geos_cf_aqi_personal",
+            "nasa_geos_cf_aqi",
             "metno",
             "pagasa"
         )
 
         private val DEFAULT_SECONDARY_CANDIDATES = listOf(
             ECMWF_VIRTUAL_COMPARE_ID,
-            "panahon_atmo_personal",
+            "ecmwf_aifs_personal",
+            "panahon_atmo",
             "google_weather_personal",
             "openmeteo_ensemble_personal",
             "openmeteo",

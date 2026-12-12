@@ -11,6 +11,7 @@ enum class LiveAqiProvider(
     WAQI("waqi", "WAQI / AQICN", "WAQI"),
     OPENAQ("openaq", "OpenAQ v3", "OpenAQ"),
     IQAIR("iqair", "IQAir AirVisual", "IQAir"),
+    AIRGRADIENT("airgradient", "AirGradient", "AirGradient"),
     SENSOR_COMMUNITY("sensor_community", "Sensor.Community", "Sensor.Community"),
 }
 
@@ -42,6 +43,7 @@ data class LiveAqiSnapshot(
     val stations: List<LiveAqiStationReading>,
     val queriedProviders: List<LiveAqiProvider>,
     val failedProviders: List<LiveAqiProvider> = emptyList(),
+    val providerErrors: Map<LiveAqiProvider, String> = emptyMap(),
 ) {
     val nearestStation: LiveAqiStationReading?
         get() = stations.firstOrNull()

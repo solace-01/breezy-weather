@@ -88,4 +88,95 @@ class PanahonAtmoConverterTest {
         wrapper.dailyForecast.shouldNotBeNull().shouldBeEmpty()
         wrapper.current.shouldBeNull()
     }
+
+    @Test
+    fun `parses homepage HTML csrf token, nwp-runs, and fallback init`() {
+        val html = """
+            <html>
+              <head>
+                <meta name="csrf-token" content="abc123Token">
+                <meta name="nwp-runs" content='{"ecmwf":"2026-12-11T00:00:00Z","atmo":"2026-12-11T06:00:00Z"}'>
+              </head>
+              <body>
+                <span id="forecastInitialization" hidden>2026-12-11T00:00:00Z</span>
+              </body>
+            </html>
+        """.trimIndent()
+
+        val meta = PanahonAtmoSessionParser.parseHomepageHtml(html).shouldNotBeNull()
+        meta.csrfToken shouldBe "abc123Token"
+        PanahonAtmoSessionParser.resolveInitForModel(meta, "atmo") shouldBe "2026-12-11T06:00:00Z"
+        PanahonAtmoSessionParser.resolveInitForModel(meta, "ecmwf") shouldBe "2026-12-11T00:00:00Z"
+        PanahonAtmoSessionParser.resolveInitForModel(meta, "unknown") shouldBe "2026-12-11T00:00:00Z"
+
+        PanahonAtmoSessionParser.parseHomepageHtml("<html><body>no token</body></html>").shouldBeNull()
+    }
+
+    @Test
+    fun `converts direct panahon columnar JSON with 15-min intervals and Asia Manila timestamps`() {
+        val directPayload = """
+            {
+              "success": true,
+              "model": "atmo",
+              "rain_unit": "mm/h",
+              "data": {
+                "accumulated_rain_1h": [
+                  {"forecast_at": "2026-12-11 14:00:00", "value": 0.0},
+                  {"forecast_at": "2026-12-11 14:15:00", "value": 0.4},
+                  {"forecast_at": "2026-12-11 15:00:00", "value": 1.6},
+                  {"forecast_at": "2026-12-11 22:00:00", "value": 0.0}
+                ],
+                "heat_index": [
+                  {"forecast_at": "2026-12-11 14:00:00", "value": 34.5},
+                  {"forecast_at": "2026-12-11 14:15:00", "value": 34.8},
+                  {"forecast_at": "2026-12-11 15:00:00", "value": 32.1},
+                  {"forecast_at": "2026-12-11 22:00:00", "value": 26.2}
+                ],
+                "wind_speed": [
+                  {"forecast_at": "2026-12-11 14:00:00", "value": 3.7},
+                  {"forecast_at": "2026-12-11 14:15:00", "value": 4.2},
+                  {"forecast_at": "2026-12-11 15:00:00", "value": 5.1},
+                  {"forecast_at": "2026-12-11 22:00:00", "value": 2.4}
+                ],
+                "wind_direction": [
+                  {"forecast_at": "2026-12-11 14:00:00", "value": 72.8},
+                  {"forecast_at": "2026-12-11 15:00:00", "value": 85.0},
+                  {"forecast_at": "2026-12-11 22:00:00", "value": 90.0}
+                ],
+                "icon": [
+                  {"forecast_at": "2026-12-11 14:00:00", "value": "icon-clear-skies"},
+                  {"forecast_at": "2026-12-11 15:00:00", "value": "icon-cloudy-skies-with-rainshowers"},
+                  {"forecast_at": "2026-12-11 22:00:00", "value": "icon-partly-cloudy-skies"}
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val manilaTz = TimeZone.getTimeZone("Asia/Manila")
+        // 2026-12-11 15:10 Asia/Manila == 2026-12-11T07:10:00Z
+        val nowMs = ISO8601Utils.parse("2026-12-11T07:10:00Z").time
+
+        val wrapper = PanahonAtmoConverter.convertDirectJson(directPayload, manilaTz, nowEpochMs = nowMs)
+
+        val hourly = wrapper.hourlyForecast.shouldNotBeNull()
+        hourly shouldHaveSize 3
+        hourly[0].weatherCode shouldBe WeatherCode.CLEAR
+        hourly[0].weatherText shouldBe "Clear skies"
+        hourly[0].temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (34.5 plusOrMinus 0.05)
+        hourly[0].precipitation?.total?.inMillimeters.shouldNotBeNull() shouldBe (0.0 plusOrMinus 0.01)
+
+        hourly[1].weatherCode shouldBe WeatherCode.RAIN
+        hourly[1].temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (32.1 plusOrMinus 0.05)
+        hourly[1].precipitation?.total?.inMillimeters.shouldNotBeNull() shouldBe (1.6 plusOrMinus 0.05)
+        hourly[1].wind?.speed?.inMetersPerSecond.shouldNotBeNull() shouldBe (5.1 plusOrMinus 0.05)
+
+        val current = wrapper.current.shouldNotBeNull()
+        current.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (32.1 plusOrMinus 0.05)
+        current.weatherCode shouldBe WeatherCode.RAIN
+
+        val daily = wrapper.dailyForecast.shouldNotBeNull()
+        daily shouldHaveSize 1
+        daily[0].day?.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (34.5 plusOrMinus 0.05)
+        daily[0].night?.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (26.2 plusOrMinus 0.05)
+    }
 }

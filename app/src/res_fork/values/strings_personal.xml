@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- PAGASA PANaHON (Atmo AI) -->
-    <string name="personal_panahon_proxy_url" translatable="false">Proxy Base URL</string>
+    <string name="personal_panahon_proxy_url" translatable="false">Custom Proxy Base URL (Optional)</string>
+    <string name="personal_panahon_direct_default" translatable="false">Default: Direct panahon.gov.ph (automatic, no setup needed)</string>
     <string name="personal_panahon_proxy_url_placeholder" translatable="false">https://your-worker.workers.dev/</string>
     <string name="personal_panahon_proxy_url_invalid" translatable="false">Must be a valid https:// URL</string>
     <string name="personal_panahon_proxy_key" translatable="false">Proxy Access Key (Optional)</string>
@@ -17,6 +18,17 @@
 
     <!-- Google Weather (WeatherNext / MetNet) -->
     <string name="personal_google_weather_api_key" translatable="false">Google Maps Weather API Key</string>
+    <string name="personal_google_weather_demo_key_summary" translatable="false">Free no-card Maps Demo Key: developers.google.com/maps/documentation/weather/get-demo-key (or leave blank for free ECMWF AIFS AI backup)</string>
+    <string name="personal_google_weather_demo_key_placeholder" translatable="false">Optional — get free Maps Demo Key (no card)</string>
+    <string name="personal_google_weather_ai_backup" translatable="false">Keyless AI Backup</string>
+    <string-array name="personal_google_weather_ai_backup_values" translatable="false">
+        <item>ecmwf_aifs</item>
+        <item>disabled</item>
+    </string-array>
+    <string-array name="personal_google_weather_ai_backup_names" translatable="false">
+        <item>ECMWF AIFS AI (Free, zero key)</item>
+        <item>Disabled (Google key required)</item>
+    </string-array>
 
     <!-- Open-Meteo Ensemble -->
     <string name="personal_openmeteo_ensemble_model" translatable="false">Ensemble Model</string>
@@ -76,7 +88,11 @@
     <string name="personal_live_aqi_updated_at" translatable="false">Updated %1$s</string>
     <string name="personal_live_aqi_nearby_stations" translatable="false">Nearby live stations (%1$d)</string>
     <string name="personal_live_aqi_loading" translatable="false">Checking nearby air quality stations…</string>
-    <string name="personal_live_aqi_empty" translatable="false">No live stations found within %1$d km. Add a free WAQI, OpenAQ, or IQAir key in Settings → Weather sources → Live AQI Stations.</string>
+    <string name="personal_live_aqi_empty" translatable="false">No stations found within %1$d km. Try increasing search radius or verifying your WAQI/OpenAQ/IQAir keys.</string>
+    <string name="personal_live_aqi_no_keyless_stations" translatable="false">No keyless stations within %1$d km — tap Live AQI settings to add a free IQAir or WAQI key.</string>
+    <string name="personal_live_aqi_provider_errors" translatable="false">No nearby stations within %1$d km (%2$s). Check Live AQI settings.</string>
+    <string name="personal_live_aqi_no_station_short" translatable="false">No nearby station</string>
+    <string name="personal_live_aqi_open_settings" translatable="false">Live AQI settings</string>
     <string name="personal_live_aqi_error" translatable="false">Unable to fetch nearby live AQI right now.</string>
     <string name="personal_live_aqi_us_aqi_tag" translatable="false">US AQI %1$d</string>
     <string name="personal_live_aqi_pm25_tag" translatable="false">PM2.5 %1$.1f µg/m³</string>
@@ -123,6 +139,8 @@
     <string name="personal_compare_scrub_hint" translatable="false">Tap or drag chart to compare models by hour</string>
     <string name="personal_compare_cached_badge" translatable="false">Cached</string>
     <string name="personal_compare_retry" translatable="false">Retry</string>
+    <string name="personal_compare_no_location" translatable="false">Add a location first to compare weather models.</string>
+    <string name="personal_compare_error_location" translatable="false">Unable to load location for model comparison.</string>
 
     <!-- 12-Hour Threshold Alerts -->
     <string name="personal_alerts_channel_name" translatable="false">Threshold Alerts (12h)</string>

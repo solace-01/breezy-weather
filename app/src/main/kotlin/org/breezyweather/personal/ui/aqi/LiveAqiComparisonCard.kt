@@ -1,6 +1,7 @@
 package org.breezyweather.personal.ui.aqi
 
 import android.content.Context
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,11 +14,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,11 +62,14 @@ import org.breezyweather.domain.weather.model.getColor
 import org.breezyweather.domain.weather.model.getConcentration
 import org.breezyweather.domain.weather.model.getIndex
 import org.breezyweather.domain.weather.model.getName
+import org.breezyweather.personal.aqi.LiveAqiConfigSource
 import org.breezyweather.personal.aqi.LiveAqiEntryPoint
 import org.breezyweather.personal.aqi.LiveAqiSnapshot
 import org.breezyweather.personal.aqi.LiveAqiStationReading
 import org.breezyweather.ui.common.widgets.Material3ExpressiveCardListItem
 import org.breezyweather.ui.details.components.DetailsSectionHeader
+import org.breezyweather.ui.settings.activities.SettingsActivity
+import org.breezyweather.ui.settings.compose.SettingsScreenRouter
 import org.breezyweather.unit.formatting.format
 import java.util.Locale
 import kotlin.math.abs
@@ -84,6 +91,7 @@ fun LiveAqiComparisonSection(
             LiveAqiEntryPoint::class.java
         )
     }
+    val configSource = remember(entryPoint) { entryPoint.liveAqiConfigSource() }
 
     val forecastSourceName = remember(location.airQualitySource, location.forecastSource) {
         val activeId = location.airQualitySource?.takeIf { it.isNotBlank() } ?: location.forecastSource
@@ -136,6 +144,15 @@ fun LiveAqiComparisonSection(
                 modifier = Modifier.weight(1f)
             )
             IconButton(
+                onClick = { openLiveAqiSettings(context) }
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Settings,
+                    contentDescription = stringResource(R.string.personal_live_aqi_open_settings),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(
                 onClick = { refreshTrigger++ },
                 enabled = !isLoading
             ) {
@@ -174,6 +191,7 @@ fun LiveAqiComparisonSection(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    LiveAqiSettingsQuickButton(onClick = { openLiveAqiSettings(context) })
                 } else {
                     val activeSnapshot = snapshot
                     val nearest = activeSnapshot?.nearestStation
@@ -189,19 +207,35 @@ fun LiveAqiComparisonSection(
                     )
 
                     if (nearest == null) {
-                        val radiusKm = activeSnapshot?.usedRadiusKm
-                            ?: entryPoint.liveAqiConfigSource().getFallbackRadiusKm()
+                        val radiusKm = activeSnapshot?.usedRadiusKm ?: configSource.getFallbackRadiusKm()
+                        val diagnosticText = buildEmptyReason(
+                            context = context,
+                            snapshot = activeSnapshot,
+                            configSource = configSource,
+                            radiusKm = radiusKm
+                        )
                         Text(
-                            text = stringResource(R.string.personal_live_aqi_empty, radiusKm),
+                            text = diagnosticText,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        LiveAqiSettingsQuickButton(onClick = { openLiveAqiSettings(context) })
                     } else {
                         val forecastAqi = forecastAirQuality?.getIndex()
                         if (forecastAqi != null) {
                             DifferenceBadge(
                                 forecastAqi = forecastAqi,
                                 actualAqi = nearest.breezyAqi
+                            )
+                        }
+
+                        if (!activeSnapshot?.providerErrors.isNullOrEmpty()) {
+                            val errText = activeSnapshot!!.providerErrors.entries
+                                .joinToString(" · ") { (p, msg) -> "${p.shortBadge}: $msg" }
+                            Text(
+                                text = errText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
@@ -215,6 +249,58 @@ fun LiveAqiComparisonSection(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LiveAqiSettingsQuickButton(onClick: () -> Unit) {
+    FilledTonalButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Settings,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(text = stringResource(R.string.personal_live_aqi_open_settings))
+    }
+}
+
+private fun openLiveAqiSettings(context: Context) {
+    val intent = Intent(context, SettingsActivity::class.java).apply {
+        putExtra(
+            SettingsActivity.KEY_SETTINGS_ACTIVITY_START_DESTINATION,
+            SettingsScreenRouter.WeatherProviders.route
+        )
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    context.startActivity(intent)
+}
+
+private fun buildEmptyReason(
+    context: Context,
+    snapshot: LiveAqiSnapshot?,
+    configSource: LiveAqiConfigSource,
+    radiusKm: Int,
+): String {
+    val hasAnyKey = configSource.getWaqiTokenOrDefault().isNotBlank() ||
+        configSource.getOpenAqKeyOrDefault().isNotBlank() ||
+        configSource.getIqAirKeyOrDefault().isNotBlank()
+
+    val errors = snapshot?.providerErrors.orEmpty()
+    if (errors.isNotEmpty()) {
+        val summary = errors.entries.joinToString("; ") { (provider, msg) ->
+            "${provider.shortBadge}: $msg"
+        }
+        return context.getString(R.string.personal_live_aqi_provider_errors, radiusKm, summary)
+    }
+
+    return if (!hasAnyKey) {
+        context.getString(R.string.personal_live_aqi_no_keyless_stations, radiusKm)
+    } else {
+        context.getString(R.string.personal_live_aqi_empty, radiusKm)
     }
 }
 
@@ -311,8 +397,9 @@ private fun ComparisonHeaderRow(
 
             if (nearestStation == null) {
                 Text(
-                    text = stringResource(R.string.personal_live_aqi_unavailable),
-                    style = MaterialTheme.typography.headlineSmall,
+                    text = stringResource(R.string.personal_live_aqi_no_station_short),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
