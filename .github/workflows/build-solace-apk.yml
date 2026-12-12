@@ -1,0 +1,200 @@
+name: Build Breezy Solace APK
+
+on:
+  push:
+    branches:
+      - personal
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "fastlane/**"
+      - ".editorconfig"
+      - "LICENSE"
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: "APK build type"
+        type: choice
+        required: true
+        default: debug
+        options:
+          - debug
+          - release
+      run_tests:
+        description: "Run unit tests before assembling APK"
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-solace-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build basic APK (${{ github.event_name == 'workflow_dispatch' && inputs.build_type || 'debug' }})
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare local.properties (optional personal keys)
+        run: |
+          set -e
+          rm -f local.properties
+          write_prop() {
+            if [ -n "$2" ]; then
+              printf '%s=%s\n' "$1" "$2" >> local.properties
+            fi
+          }
+          write_prop "breezy.personal.googleweather.key" "$GOOGLE_WEATHER_PERSONAL_KEY"
+          write_prop "breezy.personal.panahon.proxyUrl" "$PANAHON_ATMO_PROXY_URL"
+          write_prop "breezy.personal.panahon.proxyKey" "$PANAHON_ATMO_PROXY_KEY"
+          write_prop "breezy.personal.waqi.token" "$WAQI_PERSONAL_TOKEN"
+          write_prop "breezy.personal.openaq.key" "$OPENAQ_PERSONAL_KEY"
+          write_prop "breezy.personal.iqair.key" "$IQAIR_PERSONAL_KEY"
+        env:
+          GOOGLE_WEATHER_PERSONAL_KEY: ${{ secrets.GOOGLE_WEATHER_PERSONAL_KEY }}
+          PANAHON_ATMO_PROXY_URL: ${{ secrets.PANAHON_ATMO_PROXY_URL }}
+          PANAHON_ATMO_PROXY_KEY: ${{ secrets.PANAHON_ATMO_PROXY_KEY }}
+          WAQI_PERSONAL_TOKEN: ${{ secrets.WAQI_PERSONAL_TOKEN }}
+          OPENAQ_PERSONAL_KEY: ${{ secrets.OPENAQ_PERSONAL_KEY }}
+          IQAIR_PERSONAL_KEY: ${{ secrets.IQAIR_PERSONAL_KEY }}
+
+      - name: Run unit tests
+        if: github.event_name != 'workflow_dispatch' || inputs.run_tests
+        run: |
+          chmod +x gradlew
+          ./gradlew testBasicDebugUnitTest
+
+      - name: Assemble basicDebug APK
+        if: github.event_name != 'workflow_dispatch' || inputs.build_type == 'debug'
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleBasicDebug
+
+      - name: Assemble basicRelease APK
+        if: github.event_name == 'workflow_dispatch' && inputs.build_type == 'release'
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleBasicRelease
+
+      - name: Check release signing secrets
+        id: signing
+        if: github.event_name == 'workflow_dispatch' && inputs.build_type == 'release'
+        run: |
+          if [ -n "$SIGNING_KEY" ] && [ -n "$ALIAS" ] && [ -n "$KEY_STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Sign basicRelease APK (if secrets configured)
+        if: steps.signing.outputs.enabled == 'true'
+        uses: r0adkll/sign-android-release@v1
+        with:
+          releaseDirectory: app/build/outputs/apk/basic/release
+          signingKeyBase64: ${{ secrets.SIGNING_KEY }}
+          alias: ${{ secrets.ALIAS }}
+          keyStorePassword: ${{ secrets.KEY_STORE_PASSWORD }}
+          keyPassword: ${{ secrets.KEY_PASSWORD }}
+        env:
+          BUILD_TOOLS_VERSION: "36.0.0"
+
+      - name: Remove temporary local.properties
+        if: always()
+        run: rm -f local.properties
+
+      - name: Collect APKs & write summary
+        id: collect
+        run: |
+          set -e
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.build_type }}" = "release" ]; then
+            BUILD_TYPE="release"
+            APK_DIR="app/build/outputs/apk/basic/release"
+          else
+            BUILD_TYPE="debug"
+            APK_DIR="app/build/outputs/apk/basic/debug"
+          fi
+
+          mkdir -p dist-apks
+
+          pick_apk() {
+            arch="$1"
+            signed=$(find "$APK_DIR" -maxdepth 1 -type f -name "*${arch}*-signed.apk" | head -n 1 || true)
+            if [ -n "$signed" ]; then
+              echo "$signed"
+              return
+            fi
+            find "$APK_DIR" -maxdepth 1 -type f -name "*${arch}*.apk" | head -n 1 || true
+          }
+
+          UNIVERSAL_SRC=$(pick_apk "universal")
+          ARM64_SRC=$(pick_apk "arm64-v8a")
+
+          UNIVERSAL_NAME="BreezySolace-basic-${BUILD_TYPE}-universal.apk"
+          ARM64_NAME="BreezySolace-basic-${BUILD_TYPE}-arm64-v8a.apk"
+
+          {
+            echo "## Breezy Solace APK Build (\`basic${BUILD_TYPE^}\`)"
+            echo ""
+            echo "| Variant | File | Size | SHA-256 |"
+            echo "| --- | --- | --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -n "$UNIVERSAL_SRC" ] && [ -f "$UNIVERSAL_SRC" ]; then
+            cp "$UNIVERSAL_SRC" "dist-apks/$UNIVERSAL_NAME"
+            SIZE=$(du -h "dist-apks/$UNIVERSAL_NAME" | awk '{print $1}')
+            SHA=$(sha256sum "dist-apks/$UNIVERSAL_NAME" | awk '{print $1}')
+            echo "| Universal | \`$UNIVERSAL_NAME\` | $SIZE | \`$SHA\` |" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::Universal APK not found in $APK_DIR"
+            exit 1
+          fi
+
+          if [ -n "$ARM64_SRC" ] && [ -f "$ARM64_SRC" ]; then
+            cp "$ARM64_SRC" "dist-apks/$ARM64_NAME"
+            SIZE=$(du -h "dist-apks/$ARM64_NAME" | awk '{print $1}')
+            SHA=$(sha256sum "dist-apks/$ARM64_NAME" | awk '{print $1}')
+            echo "| ARM64-v8a | \`$ARM64_NAME\` | $SIZE | \`$SHA\` |" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          echo "build_type=$BUILD_TYPE" >> "$GITHUB_OUTPUT"
+          echo "universal_name=$UNIVERSAL_NAME" >> "$GITHUB_OUTPUT"
+          echo "arm64_name=$ARM64_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Universal APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.collect.outputs.universal_name }}
+          path: dist-apks/${{ steps.collect.outputs.universal_name }}
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload ARM64 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.collect.outputs.arm64_name }}
+          path: dist-apks/${{ steps.collect.outputs.arm64_name }}
+          retention-days: 30
+          if-no-files-found: warn
