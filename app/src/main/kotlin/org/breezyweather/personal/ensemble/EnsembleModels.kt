@@ -34,6 +34,8 @@ data class EnsembleHourlyPoint(
     val windSpeedMs: PercentileStats? = null,
     val windDirectionDeg: Double? = null,
     val relativeHumidityPct: Double? = null,
+    val relativeHumidityStatsPct: PercentileStats? = null,
+    val pressureMslHpa: PercentileStats? = null,
     val weatherCodeWmo: Int? = null,
 )
 
@@ -48,3 +50,14 @@ data class EnsembleForecastCacheEntry(
     val memberCount: Int,
     val hourly: List<EnsembleHourlyPoint>,
 )
+
+object EnsembleModelLabels {
+    fun displayName(modelId: String): String {
+        return when (modelId) {
+            "ecmwf_ifs025" -> "ECMWF IFS ENS"
+            "gfs_seamless" -> "NOAA GFS ENS"
+            "icon_seamless" -> "DWD ICON ENS"
+            else -> modelId
+        }
+    }
+}

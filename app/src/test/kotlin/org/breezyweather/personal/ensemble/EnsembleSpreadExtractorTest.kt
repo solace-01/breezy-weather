@@ -7,6 +7,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadExtractor
+import org.breezyweather.personal.ui.uncertainty.PrimaryChartPoint
 import org.breezyweather.personal.ui.uncertainty.SpreadMetric
 import org.junit.jupiter.api.Test
 import java.util.Calendar
@@ -135,6 +136,64 @@ class EnsembleSpreadExtractorTest {
             dayStartMs = dayStartMs,
             dayEndMs = dayEndMs
         ).shouldBeNull()
+    }
+
+    @Test
+    fun `extractForDay handles humidity and pressure metrics and expands bounds for Mode B primary line`() {
+        val tz = TimeZone.getTimeZone("Asia/Manila")
+        val dayStartMs = epochMs(tz, 2026, Calendar.DECEMBER, 11, 0, 0)
+        val dayEndMs = epochMs(tz, 2026, Calendar.DECEMBER, 12, 0, 0)
+
+        val hourly = (0..6).map { idx ->
+            val ts = dayStartMs + idx * 3_600_000L
+            EnsembleHourlyPoint(
+                timestampEpochMs = ts,
+                temperatureC = PercentileStats(28.0, 26.0, 27.0, 28.0, 29.0, 30.0, 51),
+                relativeHumidityStatsPct = PercentileStats(75.0, 62.0, 68.0, 75.0, 82.0, 92.0, 51),
+                pressureMslHpa = PercentileStats(1012.0, 1009.0, 1010.5, 1012.0, 1013.5, 1015.0, 51)
+            )
+        }
+        val entry = EnsembleForecastCacheEntry(
+            locationKey = "overlay_ecmwf_ifs025_14.11_121.14",
+            modelId = "ecmwf_ifs025",
+            fetchedAtEpochMs = dayStartMs,
+            memberCount = 51,
+            hourly = hourly
+        )
+
+        val humiditySeries = EnsembleSpreadExtractor.extractForDay(
+            entry = entry,
+            metric = SpreadMetric.HUMIDITY,
+            dayStartMs = dayStartMs,
+            dayEndMs = dayEndMs,
+            yStep = 20.0,
+            primaryPoints = listOf(
+                PrimaryChartPoint(dayStartMs, 80.0),
+                PrimaryChartPoint(dayStartMs + 3_600_000L, 85.0)
+            )
+        ).shouldNotBeNull()
+        humiditySeries.minY shouldBe 0.0
+        humiditySeries.maxY shouldBe 100.0
+        humiditySeries.primaryPoints shouldHaveSize 2
+
+        val pressureSeries = EnsembleSpreadExtractor.extractForDay(
+            entry = entry,
+            metric = SpreadMetric.PRESSURE,
+            dayStartMs = dayStartMs,
+            dayEndMs = dayEndMs,
+            valueConverter = { hpa -> hpa },
+            yStep = 5.0,
+            defaultMinY = 1005.25,
+            defaultMaxY = 1021.25,
+            primaryPoints = listOf(
+                PrimaryChartPoint(dayStartMs, 1001.0),
+                PrimaryChartPoint(dayStartMs + 3_600_000L, 1004.0)
+            )
+        ).shouldNotBeNull()
+        pressureSeries.minY shouldBe 1000.0
+        pressureSeries.maxY shouldBe 1025.0
+        EnsembleSpreadExtractor.hasMetricData(entry, SpreadMetric.PRESSURE) shouldBe true
+        EnsembleSpreadExtractor.hasMetricData(entry, SpreadMetric.WIND) shouldBe false
     }
 
     private fun epochMs(

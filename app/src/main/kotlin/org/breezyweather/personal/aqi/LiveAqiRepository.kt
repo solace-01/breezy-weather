@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -44,13 +45,13 @@ class LiveAqiRepository @Inject constructor(
         latitude: Double,
         longitude: Double,
         forceRefresh: Boolean = false,
-    ): LiveAqiSnapshot {
+    ): LiveAqiSnapshot = withContext(Dispatchers.IO) {
         val primaryRadiusKm = configSource.getPrimaryRadiusKm()
         val fallbackRadiusKm = configSource.getFallbackRadiusKm()
         val key = cacheStore.cacheKey(latitude, longitude, configSource.configFingerprint())
 
         if (!forceRefresh) {
-            cacheStore.getFresh(key)?.let { return it }
+            cacheStore.getFresh(key)?.let { return@withContext it }
         }
 
         val waqiToken = configSource.getWaqiTokenOrDefault()
@@ -68,14 +69,14 @@ class LiveAqiRepository @Inject constructor(
         val results: List<Pair<LiveAqiProvider, Result<List<LiveAqiStationReading>>>> = coroutineScope {
             val jobs = buildList {
                 add(
-                    async(Dispatchers.IO) {
+                    async {
                         LiveAqiProvider.AIRGRADIENT to runCatching {
                             fetchAirGradient(latitude, longitude, fallbackRadiusKm, forceRefresh)
                         }
                     }
                 )
                 add(
-                    async(Dispatchers.IO) {
+                    async {
                         LiveAqiProvider.SENSOR_COMMUNITY to runCatching {
                             fetchSensorCommunity(latitude, longitude, primaryRadiusKm, fallbackRadiusKm)
                         }
@@ -83,7 +84,7 @@ class LiveAqiRepository @Inject constructor(
                 )
                 if (waqiToken.isNotBlank()) {
                     add(
-                        async(Dispatchers.IO) {
+                        async {
                             LiveAqiProvider.WAQI to runCatching {
                                 fetchWaqi(latitude, longitude, fallbackRadiusKm, waqiToken)
                             }
@@ -92,7 +93,7 @@ class LiveAqiRepository @Inject constructor(
                 }
                 if (openAqKey.isNotBlank()) {
                     add(
-                        async(Dispatchers.IO) {
+                        async {
                             LiveAqiProvider.OPENAQ to runCatching {
                                 fetchOpenAq(latitude, longitude, fallbackRadiusKm, openAqKey)
                             }
@@ -101,7 +102,7 @@ class LiveAqiRepository @Inject constructor(
                 }
                 if (iqAirKey.isNotBlank()) {
                     add(
-                        async(Dispatchers.IO) {
+                        async {
                             LiveAqiProvider.IQAIR to runCatching {
                                 fetchIqAir(latitude, longitude, iqAirKey)
                             }
@@ -124,7 +125,7 @@ class LiveAqiRepository @Inject constructor(
         }
 
         if (failedProviders.size == queriedProviders.size) {
-            cacheStore.getStale(key)?.let { return it }
+            cacheStore.getStale(key)?.let { return@withContext it }
         }
 
         val nowMs = System.currentTimeMillis()
@@ -149,7 +150,7 @@ class LiveAqiRepository @Inject constructor(
             cacheStore.put(key, snapshot)
         }
 
-        return snapshot
+        snapshot
     }
 
     private fun fetchAirGradient(

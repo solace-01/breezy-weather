@@ -109,6 +109,18 @@
     <string name="personal_spread_p10_p90" translatable="false">P10–P90</string>
     <string name="personal_spread_members_meta" translatable="false">%1$d members · %2$s</string>
     <string name="personal_spread_tap_hint" translatable="false">Tap or drag chart to inspect hourly percentiles</string>
+    <string name="personal_spread_overlay_legend" translatable="false">Spread: %1$s (P10–P90, P25–P75, Mean)</string>
+    <string name="personal_spread_ensemble_mean" translatable="false">Ensemble Mean</string>
+    <string name="personal_spread_loading" translatable="false">Loading ensemble spread…</string>
+    <string name="personal_spread_error" translatable="false">Unable to load forecast spread right now.</string>
+    <string name="personal_spread_retry" translatable="false">Retry</string>
+    <string name="personal_spread_unavailable_day" translatable="false">Ensemble spread is available for the next 7 days.</string>
+
+    <!-- Active Model Indicator Pill -->
+    <string name="personal_model_indicator_single" translatable="false">Model: %1$s</string>
+    <string name="personal_model_indicator_precip_dual" translatable="false">Forecast: %1$s • Nowcast: %2$s</string>
+    <string name="personal_model_indicator_aqi_only" translatable="false">Forecast: %1$s</string>
+    <string name="personal_model_indicator_aqi_with_live" translatable="false">Forecast: %1$s • Live: %2$s</string>
 
     <!-- Multi-Model Compare -->
     <string name="personal_compare_models" translatable="false">Compare models</string>

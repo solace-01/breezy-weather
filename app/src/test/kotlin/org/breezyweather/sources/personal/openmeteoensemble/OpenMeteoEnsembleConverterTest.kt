@@ -57,10 +57,19 @@ class OpenMeteoEnsembleConverterTest {
         h0Stats.p75 shouldBe (28.0 plusOrMinus 1e-6)
         h0Stats.p90 shouldBe (31.6 plusOrMinus 1e-6)
 
+        val h0HumidityStats = cached.hourly[0].relativeHumidityStatsPct.shouldNotBeNull()
+        h0HumidityStats.mean shouldBe (82.0 plusOrMinus 1e-6)
+        h0HumidityStats.p50 shouldBe (82.0 plusOrMinus 1e-6)
+
+        val h0PressureStats = cached.hourly[0].pressureMslHpa.shouldNotBeNull()
+        h0PressureStats.mean shouldBe (1013.0 plusOrMinus 1e-6)
+        h0PressureStats.p50 shouldBe (1012.0 plusOrMinus 1e-6)
+
         val hourlyMean = meanResult.weatherWrapper.hourlyForecast.shouldNotBeNull()
         hourlyMean shouldHaveSize 3
         hourlyMean[0].temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (28.0 plusOrMinus 0.05)
         hourlyMean[0].precipitationProbability?.total?.inPercent.shouldNotBeNull() shouldBe (20.0 plusOrMinus 0.05)
+        hourlyMean[0].pressure?.inHectopascals.shouldNotBeNull() shouldBe (1013.0 plusOrMinus 0.05)
         hourlyMean[0].weatherCode shouldBe WeatherCode.PARTLY_CLOUDY
         hourlyMean[1].weatherCode shouldBe WeatherCode.RAIN
 

@@ -75,6 +75,9 @@ import org.breezyweather.domain.weather.model.getConcentration
 import org.breezyweather.domain.weather.model.getIndex
 import org.breezyweather.domain.weather.model.getLevel
 import org.breezyweather.domain.weather.model.getUVColor
+// --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.personal.ui.common.ModelIndicatorChip
+// --- END PERSONAL FORK HOOKUP ---
 import org.breezyweather.ui.common.charts.compose.BreezyLineChart
 import org.breezyweather.ui.common.charts.compose.TimeTopAxisItemPlacer
 import org.breezyweather.ui.common.widgets.Material3ExpressiveCardListItem
@@ -129,6 +132,11 @@ fun DetailsUV(
             vertical = dimensionResource(R.dimen.small_margin)
         )
     ) {
+        // --- PERSONAL FORK HOOKUP ---
+        item(key = "model_indicator") {
+            ModelIndicatorChip(location = location, screen = DetailScreen.TAG_UV_INDEX)
+        }
+        // --- END PERSONAL FORK HOOKUP ---
         item {
             UVHeader(location, daily, activeItem, defaultValue)
         }

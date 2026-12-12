@@ -32,6 +32,23 @@ class EnsembleCacheStore internal constructor(
         return String.format(Locale.US, "%.2f_%.2f", latitude, longitude)
     }
 
+    fun overlayLocationKey(
+        latitude: Double,
+        longitude: Double,
+        modelId: String = DEFAULT_OVERLAY_MODEL_ID,
+    ): String {
+        return String.format(Locale.US, "overlay_%s_%.2f_%.2f", modelId, latitude, longitude)
+    }
+
+    fun getFresh(
+        locationKey: String,
+        ttlMs: Long = OVERLAY_CACHE_TTL_MS,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): EnsembleForecastCacheEntry? {
+        val entry = get(locationKey) ?: return null
+        return if (nowEpochMs - entry.fetchedAtEpochMs in 0L..ttlMs) entry else null
+    }
+
     fun put(entry: EnsembleForecastCacheEntry) {
         memoryCache[entry.locationKey] = entry
         runCatching {
@@ -70,5 +87,10 @@ class EnsembleCacheStore internal constructor(
     private fun fileForKey(locationKey: String): File {
         val safeName = locationKey.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         return File(cacheDir, "$safeName.json")
+    }
+
+    companion object {
+        const val OVERLAY_CACHE_TTL_MS = 30L * 60_000L
+        const val DEFAULT_OVERLAY_MODEL_ID = "ecmwf_ifs025"
     }
 }

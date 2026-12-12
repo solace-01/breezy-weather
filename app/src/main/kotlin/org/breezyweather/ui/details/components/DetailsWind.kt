@@ -87,6 +87,7 @@ import org.breezyweather.domain.weather.model.drawableArrow
 import org.breezyweather.domain.weather.model.getDirection
 import org.breezyweather.domain.weather.model.getIndex
 // --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.personal.ui.common.ModelIndicatorChip
 import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadChartHost
 import org.breezyweather.personal.ui.uncertainty.SpreadMetric
 // --- END PERSONAL FORK HOOKUP ---
@@ -148,6 +149,11 @@ fun DetailsWind(
             vertical = dimensionResource(R.dimen.small_margin)
         )
     ) {
+        // --- PERSONAL FORK HOOKUP ---
+        item(key = "model_indicator") {
+            ModelIndicatorChip(location = location, screen = DetailScreen.TAG_WIND)
+        }
+        // --- END PERSONAL FORK HOOKUP ---
         item {
             WindHeader(location, daily, activeItem, defaultValue)
         }
@@ -160,6 +166,7 @@ fun DetailsWind(
                 EnsembleSpreadChartHost(
                     location = location,
                     daily = daily,
+                    hourlyList = hourlyList,
                     metric = SpreadMetric.WIND
                 ) {
                     WindChart(location, mappedValues, daily, markerVisibilityListener)

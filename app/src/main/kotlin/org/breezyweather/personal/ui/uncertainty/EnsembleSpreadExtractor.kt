@@ -5,11 +5,14 @@ import org.breezyweather.personal.ensemble.PercentileStats
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
 
 enum class SpreadMetric {
     TEMPERATURE,
     PRECIPITATION,
     WIND,
+    HUMIDITY,
+    PRESSURE,
 }
 
 data class SpreadChartPoint(
@@ -17,19 +20,48 @@ data class SpreadChartPoint(
     val stats: PercentileStats,
 )
 
+data class PrimaryChartPoint(
+    val timestampEpochMs: Long,
+    val value: Double,
+)
+
 data class SpreadDaySeries(
     val modelId: String,
     val memberCount: Int,
     val points: List<SpreadChartPoint>,
+    val primaryPoints: List<PrimaryChartPoint> = emptyList(),
     val minY: Double,
     val maxY: Double,
 )
 
 /**
  * Pure JVM helper for slicing cached ensemble percentile distributions to a specific chart day
- * window and converting values into the user's selected display unit.
+ * window, aligning active deterministic model lines (Mode B), and converting values into the
+ * user's selected display unit.
  */
 object EnsembleSpreadExtractor {
+
+    fun hasMetricData(
+        entry: EnsembleForecastCacheEntry?,
+        metric: SpreadMetric,
+    ): Boolean {
+        if (entry == null || entry.hourly.isEmpty()) return false
+        var count = 0
+        for (point in entry.hourly) {
+            val stats = when (metric) {
+                SpreadMetric.TEMPERATURE -> point.temperatureC
+                SpreadMetric.PRECIPITATION -> point.precipitationMm
+                SpreadMetric.WIND -> point.windSpeedMs
+                SpreadMetric.HUMIDITY -> point.relativeHumidityStatsPct
+                SpreadMetric.PRESSURE -> point.pressureMslHpa
+            }
+            if (stats != null) {
+                count++
+                if (count >= 2) return true
+            }
+        }
+        return false
+    }
 
     fun extractForDay(
         entry: EnsembleForecastCacheEntry?,
@@ -39,6 +71,9 @@ object EnsembleSpreadExtractor {
         valueConverter: (Double) -> Double = { it },
         minPositiveMaxY: Double = 1.0,
         yStep: Double = 1.0,
+        defaultMinY: Double? = null,
+        defaultMaxY: Double? = null,
+        primaryPoints: List<PrimaryChartPoint> = emptyList(),
     ): SpreadDaySeries? {
         if (entry == null || entry.hourly.isEmpty()) return null
 
@@ -47,6 +82,8 @@ object EnsembleSpreadExtractor {
                 SpreadMetric.TEMPERATURE -> point.temperatureC
                 SpreadMetric.PRECIPITATION -> point.precipitationMm
                 SpreadMetric.WIND -> point.windSpeedMs
+                SpreadMetric.HUMIDITY -> point.relativeHumidityStatsPct
+                SpreadMetric.PRESSURE -> point.pressureMslHpa
             } ?: return@mapNotNull null
 
             point.timestampEpochMs to rawStats
@@ -79,25 +116,65 @@ object EnsembleSpreadExtractor {
         val convertedPoints = selected.entries
             .sortedBy { it.key }
             .map { (ts, raw) ->
+                val normalized = normalizeStats(raw, valueConverter)
+                val finalStats = if (metric == SpreadMetric.HUMIDITY) {
+                    normalized.copy(
+                        mean = normalized.mean.coerceIn(0.0, 100.0),
+                        p10 = normalized.p10.coerceIn(0.0, 100.0),
+                        p25 = normalized.p25.coerceIn(0.0, 100.0),
+                        p50 = normalized.p50.coerceIn(0.0, 100.0),
+                        p75 = normalized.p75.coerceIn(0.0, 100.0),
+                        p90 = normalized.p90.coerceIn(0.0, 100.0)
+                    )
+                } else {
+                    normalized
+                }
                 SpreadChartPoint(
                     timestampEpochMs = ts,
-                    stats = normalizeStats(raw, valueConverter)
+                    stats = finalStats
                 )
             }
+
+        val cleanPrimary = primaryPoints
+            .asSequence()
+            .filter { it.value.isFinite() }
+            .sortedBy { it.timestampEpochMs }
+            .distinctBy { it.timestampEpochMs }
+            .map { pt ->
+                if (metric == SpreadMetric.HUMIDITY) {
+                    pt.copy(value = pt.value.coerceIn(0.0, 100.0))
+                } else {
+                    pt
+                }
+            }
+            .toList()
 
         val safeStep = if (yStep > 0.0 && yStep.isFinite()) yStep else 1.0
         val minP10 = convertedPoints.minOf { it.stats.p10 }
         val maxP90 = convertedPoints.maxOf { it.stats.p90 }
+        val combinedMin = cleanPrimary.minOfOrNull { it.value }?.let { min(minP10, it) } ?: minP10
+        val combinedMax = cleanPrimary.maxOfOrNull { it.value }?.let { max(maxP90, it) } ?: maxP90
 
         val (minY, maxY) = when (metric) {
             SpreadMetric.PRECIPITATION, SpreadMetric.WIND -> {
-                val targetMax = max(maxP90, minPositiveMaxY)
+                val targetMax = max(combinedMax, minPositiveMaxY)
                 val roundedMax = ceil(targetMax / safeStep) * safeStep
                 0.0 to max(roundedMax, safeStep)
             }
+            SpreadMetric.HUMIDITY -> {
+                0.0 to 100.0
+            }
             SpreadMetric.TEMPERATURE -> {
-                val roundedMin = floor(minP10 / safeStep) * safeStep
-                val roundedMax = ceil(maxP90 / safeStep) * safeStep
+                val roundedMin = floor(combinedMin / safeStep) * safeStep
+                val roundedMax = ceil(combinedMax / safeStep) * safeStep
+                val adjustedMax = if (roundedMax <= roundedMin) roundedMin + safeStep else roundedMax
+                roundedMin to adjustedMax
+            }
+            SpreadMetric.PRESSURE -> {
+                val lowerTarget = defaultMinY?.let { min(combinedMin, it) } ?: combinedMin
+                val upperTarget = defaultMaxY?.let { max(combinedMax, it) } ?: combinedMax
+                val roundedMin = floor(lowerTarget / safeStep) * safeStep
+                val roundedMax = ceil(upperTarget / safeStep) * safeStep
                 val adjustedMax = if (roundedMax <= roundedMin) roundedMin + safeStep else roundedMax
                 roundedMin to adjustedMax
             }
@@ -107,6 +184,7 @@ object EnsembleSpreadExtractor {
             modelId = entry.modelId,
             memberCount = entry.memberCount,
             points = convertedPoints,
+            primaryPoints = cleanPrimary,
             minY = minY,
             maxY = maxY
         )

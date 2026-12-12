@@ -98,6 +98,7 @@ import org.breezyweather.common.extensions.toDate
 import org.breezyweather.common.options.appearance.DetailScreen
 import org.breezyweather.domain.settings.SettingsManager
 // --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.personal.ui.common.ModelIndicatorChip
 import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadChartHost
 import org.breezyweather.personal.ui.uncertainty.SpreadMetric
 // --- END PERSONAL FORK HOOKUP ---
@@ -206,6 +207,11 @@ fun DetailsConditions(
             vertical = dimensionResource(R.dimen.small_margin)
         )
     ) {
+        // --- PERSONAL FORK HOOKUP ---
+        item(key = "model_indicator") {
+            ModelIndicatorChip(location = location, screen = selectedChart)
+        }
+        // --- END PERSONAL FORK HOOKUP ---
         item {
             TemperatureHeader(
                 location,
@@ -225,6 +231,7 @@ fun DetailsConditions(
                 EnsembleSpreadChartHost(
                     location = location,
                     daily = daily,
+                    hourlyList = hourlyList,
                     metric = SpreadMetric.TEMPERATURE,
                     enabled = selectedChart != DetailScreen.TAG_FEELS_LIKE
                 ) {

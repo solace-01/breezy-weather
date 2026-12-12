@@ -156,11 +156,11 @@ class OpenMeteoEnsembleService @Inject constructor(
     }
 
     companion object {
-        private const val OPEN_METEO_ENSEMBLE_BASE_URL = "https://ensemble-api.open-meteo.com/v1/"
-        private const val DEFAULT_MODEL = "ecmwf_ifs025"
+        internal const val OPEN_METEO_ENSEMBLE_BASE_URL = "https://ensemble-api.open-meteo.com/v1/"
+        internal const val DEFAULT_MODEL = "ecmwf_ifs025"
         private const val DEFAULT_HEADLINE_STAT = "mean"
-        private const val DEFAULT_FORECAST_DAYS = 7
-        private const val HOURLY_VARIABLES =
-            "temperature_2m,precipitation,wind_speed_10m,wind_direction_10m,relative_humidity_2m,weather_code"
+        internal const val DEFAULT_FORECAST_DAYS = 7
+        internal const val HOURLY_VARIABLES =
+            "temperature_2m,precipitation,wind_speed_10m,wind_direction_10m,relative_humidity_2m,pressure_msl,weather_code"
     }
 }

@@ -76,6 +76,9 @@ import org.breezyweather.domain.weather.model.getFullLabel
 import org.breezyweather.domain.weather.model.getRangeContentDescriptionSummary
 import org.breezyweather.domain.weather.model.getRangeDescriptionSummary
 import org.breezyweather.domain.weather.model.getRangeSummary
+// --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.personal.ui.common.ModelIndicatorChip
+// --- END PERSONAL FORK HOOKUP ---
 import org.breezyweather.ui.common.charts.compose.BreezyLineChart
 import org.breezyweather.ui.common.charts.compose.TimeTopAxisItemPlacer
 import org.breezyweather.ui.common.widgets.Material3ExpressiveCardListItem
@@ -131,6 +134,11 @@ fun DetailsVisibility(
             vertical = dimensionResource(R.dimen.small_margin)
         )
     ) {
+        // --- PERSONAL FORK HOOKUP ---
+        item(key = "model_indicator") {
+            ModelIndicatorChip(location = location, screen = DetailScreen.TAG_VISIBILITY)
+        }
+        // --- END PERSONAL FORK HOOKUP ---
         item {
             VisibilityHeader(location, daily, activeItem, defaultValue)
         }

@@ -99,7 +99,9 @@ import org.breezyweather.domain.weather.model.getIndex
 import org.breezyweather.domain.weather.model.getName
 // --- PERSONAL FORK HOOKUP ---
 import org.breezyweather.domain.weather.model.isToday
+import org.breezyweather.personal.ui.aqi.AirQualityModelIndicatorChip
 import org.breezyweather.personal.ui.aqi.LiveAqiComparisonSection
+import org.breezyweather.personal.ui.aqi.SmoothAirQualityHeaderAndChart
 // --- END PERSONAL FORK HOOKUP ---
 import org.breezyweather.ui.common.charts.compose.BreezyLineChart
 import org.breezyweather.ui.common.charts.compose.SpecificVerticalAxisItemPlacer
@@ -142,38 +144,6 @@ fun DetailsAirQuality(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val mappedValues = remember(hourlyList, selectedPollutant) {
-        buildMap(hourlyList.size) {
-            hourlyList.forEach { hourly ->
-                val airQuality = hourly.airQuality ?: return@forEach
-                val isValid = selectedPollutant?.let { airQuality.getConcentration(it) != null }
-                    ?: airQuality.isIndexValid
-                if (isValid) {
-                    put(hourly.date.time, airQuality)
-                }
-            }
-        }.toImmutableMap()
-    }
-    var activeItem: Pair<Date, AirQuality>? by remember { mutableStateOf(null) }
-    val markerVisibilityListener = remember {
-        object : CartesianMarkerVisibilityListener {
-            override fun onShown(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                activeItem = targets.firstOrNull()?.let { target ->
-                    mappedValues.getOrElse(target.x.toLong()) { null }?.let {
-                        Pair(target.x.toLong().toDate(), it)
-                    }
-                }
-            }
-
-            override fun onUpdated(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                onShown(marker, targets)
-            }
-
-            override fun onHidden(marker: CartesianMarker) {
-                activeItem = null
-            }
-        }
-    }
     val selectedAirQuality = remember(daily, defaultValue) {
         if (daily.airQuality?.isValid == true) {
             daily.airQuality
@@ -240,26 +210,26 @@ fun DetailsAirQuality(
             vertical = dimensionResource(R.dimen.small_margin)
         )
     ) {
-        item {
-            AirQualityHeader(location, daily, selectedPollutant, activeItem, defaultValue)
+        // --- PERSONAL FORK HOOKUP ---
+        item(key = "model_indicator") {
+            AirQualityModelIndicatorChip(location = location)
         }
-        item {
-            Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))
+        item(key = "smooth_aqi_header_and_chart") {
+            SmoothAirQualityHeaderAndChart(
+                location = location,
+                supportedPollutants = supportedPollutants,
+                selectedPollutant = selectedPollutant,
+                hourlyList = hourlyList,
+                daily = daily,
+                defaultValue = defaultValue
+            )
         }
-        if (mappedValues.size >= DetailScreen.CHART_MIN_COUNT) {
-            item {
-                AirQualityChart(location, selectedPollutant, mappedValues, daily, markerVisibilityListener)
-            }
-        } else {
-            item {
-                UnavailableChart(mappedValues.size)
-            }
-        }
+        // --- END PERSONAL FORK HOOKUP ---
         if (supportedPollutants.isNotEmpty()) {
-            item {
+            item(key = "aqi_switcher") {
                 Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))
             }
-            item {
+            item(key = "aqi_switcher_buttons") {
                 AirQualitySwitcher(
                     supportedPollutants,
                     setSelectedPollutant,
@@ -269,8 +239,8 @@ fun DetailsAirQuality(
         }
         // --- PERSONAL FORK HOOKUP ---
         if (daily.isToday(location)) {
-            item { Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin))) }
-            item { LiveAqiComparisonSection(location, hourlyList, selectedAirQuality) }
+            item(key = "live_aqi_spacer") { Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin))) }
+            item(key = "live_aqi_comparison") { LiveAqiComparisonSection(location, hourlyList, selectedAirQuality) }
         }
         // --- END PERSONAL FORK HOOKUP ---
         selectedPollutant?.let { pollutant ->

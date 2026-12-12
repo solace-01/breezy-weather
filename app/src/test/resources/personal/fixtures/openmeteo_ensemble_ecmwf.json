@@ -27,6 +27,12 @@
     "wind_direction_10m_member04": [100.0, 110.0, 90.0],
     "relative_humidity_2m": [80.0, 65.0, 78.0],
     "relative_humidity_2m_member01": [82.0, 67.0, 80.0],
+    "relative_humidity_2m_member02": [84.0, 70.0, 82.0],
+    "pressure_msl": [1010.0, 1008.0, 1012.0],
+    "pressure_msl_member01": [1011.0, 1009.0, 1013.0],
+    "pressure_msl_member02": [1012.0, 1010.0, 1014.0],
+    "pressure_msl_member03": [1014.0, 1012.0, 1015.0],
+    "pressure_msl_member04": [1018.0, 1016.0, 1016.0],
     "weather_code": [2, 61, 3],
     "weather_code_member01": [2, 61, 3],
     "weather_code_member02": [1, 80, 3]

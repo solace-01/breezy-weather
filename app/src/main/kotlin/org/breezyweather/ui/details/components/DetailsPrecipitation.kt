@@ -74,6 +74,7 @@ import org.breezyweather.common.options.appearance.DetailScreen
 import org.breezyweather.common.utils.UnitUtils
 import org.breezyweather.domain.settings.SettingsManager
 // --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.personal.ui.common.ModelIndicatorChip
 import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadChartHost
 import org.breezyweather.personal.ui.uncertainty.SpreadMetric
 // --- END PERSONAL FORK HOOKUP ---
@@ -164,6 +165,11 @@ fun DetailsPrecipitation(
             vertical = dimensionResource(R.dimen.small_margin)
         )
     ) {
+        // --- PERSONAL FORK HOOKUP ---
+        item(key = "model_indicator") {
+            ModelIndicatorChip(location = location, screen = DetailScreen.TAG_PRECIPITATION)
+        }
+        // --- END PERSONAL FORK HOOKUP ---
         item {
             PrecipitationHeader(location, daily, activeQuantityItem)
         }
@@ -176,6 +182,7 @@ fun DetailsPrecipitation(
                 EnsembleSpreadChartHost(
                     location = location,
                     daily = daily,
+                    hourlyList = hourlyList,
                     metric = SpreadMetric.PRECIPITATION
                 ) {
                     PrecipitationChart(location, mappedQuantityValues, daily, quantityMarkerVisibilityListener)

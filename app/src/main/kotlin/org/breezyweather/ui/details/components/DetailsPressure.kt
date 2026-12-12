@@ -66,6 +66,11 @@ import org.breezyweather.common.extensions.toDate
 import org.breezyweather.common.options.appearance.DetailScreen
 import org.breezyweather.common.utils.UnitUtils
 import org.breezyweather.domain.settings.SettingsManager
+// --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.personal.ui.common.ModelIndicatorChip
+import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadChartHost
+import org.breezyweather.personal.ui.uncertainty.SpreadMetric
+// --- END PERSONAL FORK HOOKUP ---
 import org.breezyweather.ui.common.charts.compose.BreezyLineChart
 import org.breezyweather.ui.common.charts.compose.IconCartesianMarker
 import org.breezyweather.unit.formatting.UnitWidth
@@ -122,20 +127,32 @@ fun DetailsPressure(
             vertical = dimensionResource(R.dimen.small_margin)
         )
     ) {
+        // --- PERSONAL FORK HOOKUP ---
+        item(key = "model_indicator") {
+            ModelIndicatorChip(location = location, screen = DetailScreen.TAG_PRESSURE)
+        }
+        // --- END PERSONAL FORK HOOKUP ---
         item {
             PressureHeader(location, daily, activeItem, defaultValue)
         }
         item {
             Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))
         }
-        if (mappedValues.size >= DetailScreen.CHART_MIN_COUNT) {
-            item {
-                PressureChart(location, mappedValues, daily, markerVisibilityListener)
+        item {
+            // --- PERSONAL FORK HOOKUP ---
+            EnsembleSpreadChartHost(
+                location = location,
+                daily = daily,
+                hourlyList = hourlyList,
+                metric = SpreadMetric.PRESSURE
+            ) {
+                if (mappedValues.size >= DetailScreen.CHART_MIN_COUNT) {
+                    PressureChart(location, mappedValues, daily, markerVisibilityListener)
+                } else {
+                    UnavailableChart(mappedValues.size)
+                }
             }
-        } else {
-            item {
-                UnavailableChart(mappedValues.size)
-            }
+            // --- END PERSONAL FORK HOOKUP ---
         }
         item {
             Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))

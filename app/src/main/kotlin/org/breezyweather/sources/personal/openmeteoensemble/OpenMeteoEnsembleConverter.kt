@@ -1,5 +1,6 @@
 package org.breezyweather.sources.personal.openmeteoensemble
 
+import breezyweather.domain.weather.model.DailyPressure
 import breezyweather.domain.weather.model.DailyRelativeHumidity
 import breezyweather.domain.weather.model.Precipitation
 import breezyweather.domain.weather.model.PrecipitationProbability
@@ -24,6 +25,7 @@ import org.breezyweather.personal.ensemble.EnsembleStatistics
 import org.breezyweather.personal.ensemble.PercentileStats
 import org.breezyweather.sources.personal.openmeteoensemble.json.OpenMeteoEnsembleResponse
 import org.breezyweather.unit.precipitation.Precipitation.Companion.millimeters
+import org.breezyweather.unit.pressure.Pressure.Companion.hectopascals
 import org.breezyweather.unit.ratio.Ratio.Companion.percent
 import org.breezyweather.unit.speed.Speed.Companion.metersPerSecond
 import org.breezyweather.unit.temperature.Temperature.Companion.celsius
@@ -82,6 +84,7 @@ object OpenMeteoEnsembleConverter {
         val windSpeedSeries = collectMemberSeries(hourlyJson, "wind_speed_10m")
         val windDirSeries = collectMemberSeries(hourlyJson, "wind_direction_10m")
         val humiditySeries = collectMemberSeries(hourlyJson, "relative_humidity_2m")
+        val pressureSeries = collectMemberSeries(hourlyJson, "pressure_msl")
         val wmoSeries = collectMemberSeries(hourlyJson, "weather_code")
 
         val ensemblePoints = mutableListOf<EnsembleHourlyPoint>()
@@ -95,14 +98,18 @@ object OpenMeteoEnsembleConverter {
             val precipProbPct = EnsembleStatistics.precipitationProbabilityPct(precipSeries.map { it.getOrNull(i) })
             val windSpeedStats = EnsembleStatistics.computeStats(windSpeedSeries.map { it.getOrNull(i) })
             val windDirDeg = EnsembleStatistics.circularMeanDegrees(windDirSeries.map { it.getOrNull(i) })
-            val humidityPct = EnsembleStatistics.computeStats(humiditySeries.map { it.getOrNull(i) })
-                ?.mean?.coerceIn(0.0, 100.0)
+            val humidityStats = EnsembleStatistics.computeStats(humiditySeries.map { it.getOrNull(i) })
+                ?.let { clampStats(it, 0.0, 100.0) }
+            val pressureStats = EnsembleStatistics.computeStats(pressureSeries.map { it.getOrNull(i) })
+            val humidityPct = humidityStats?.mean?.coerceIn(0.0, 100.0)
             val wmoCode = EnsembleStatistics.modeInt(wmoSeries.map { it.getOrNull(i)?.roundToInt() })
 
             val pointMembers = maxOf(
                 tempStats?.memberCount ?: 0,
                 precipStats?.memberCount ?: 0,
-                windSpeedStats?.memberCount ?: 0
+                windSpeedStats?.memberCount ?: 0,
+                humidityStats?.memberCount ?: 0,
+                pressureStats?.memberCount ?: 0
             )
             if (pointMembers > maxMembers) {
                 maxMembers = pointMembers
@@ -116,12 +123,16 @@ object OpenMeteoEnsembleConverter {
                 windSpeedMs = windSpeedStats,
                 windDirectionDeg = windDirDeg,
                 relativeHumidityPct = humidityPct,
+                relativeHumidityStatsPct = humidityStats,
+                pressureMslHpa = pressureStats,
                 weatherCodeWmo = wmoCode
             )
 
             val headlineTemp = selectStat(tempStats, headlineStat)
             val headlinePrecip = selectStat(precipStats, headlineStat)?.coerceAtLeast(0.0)
             val headlineWindSpeed = selectStat(windSpeedStats, headlineStat)?.coerceAtLeast(0.0)
+            val headlineHumidity = selectStat(humidityStats, headlineStat)?.coerceIn(0.0, 100.0)
+            val headlinePressure = selectStat(pressureStats, headlineStat)?.takeIf { it > 0.0 }
             val weatherCode = mapWmoWeatherCode(wmoCode)
 
             hourlyWrappers += HourlyWrapper(
@@ -143,7 +154,8 @@ object OpenMeteoEnsembleConverter {
                 } else {
                     null
                 },
-                relativeHumidity = humidityPct?.percent
+                relativeHumidity = headlineHumidity?.percent,
+                pressure = headlinePressure?.hectopascals
             )
         }
 
@@ -208,6 +220,17 @@ object OpenMeteoEnsembleConverter {
         }
     }
 
+    private fun clampStats(stats: PercentileStats, min: Double, max: Double): PercentileStats {
+        return stats.copy(
+            mean = stats.mean.coerceIn(min, max),
+            p10 = stats.p10.coerceIn(min, max),
+            p25 = stats.p25.coerceIn(min, max),
+            p50 = stats.p50.coerceIn(min, max),
+            p75 = stats.p75.coerceIn(min, max),
+            p90 = stats.p90.coerceIn(min, max)
+        )
+    }
+
     private fun selectStat(stats: PercentileStats?, headlineStat: String): Double? {
         if (stats == null) return null
         return when (headlineStat.lowercase(Locale.US)) {
@@ -232,7 +255,8 @@ object OpenMeteoEnsembleConverter {
             weatherCode = selected.weatherCode,
             temperature = selected.temperature,
             wind = selected.wind,
-            relativeHumidity = selected.relativeHumidity
+            relativeHumidity = selected.relativeHumidity,
+            pressure = selected.pressure
         )
     }
 
@@ -267,6 +291,9 @@ object OpenMeteoEnsembleConverter {
             val avgHumidity = hours.mapNotNull { it.relativeHumidity?.inPercent }
                 .takeIf { it.isNotEmpty() }
                 ?.average()
+            val avgPressureHpa = hours.mapNotNull { it.pressure?.inHectopascals }
+                .takeIf { it.isNotEmpty() }
+                ?.average()
 
             DailyWrapper(
                 date = dayDate,
@@ -288,7 +315,8 @@ object OpenMeteoEnsembleConverter {
                     temperature = minTemp?.let { TemperatureWrapper(temperature = it.celsius) },
                     wind = nightMaxWind
                 ),
-                relativeHumidity = avgHumidity?.let { DailyRelativeHumidity(average = it.percent) }
+                relativeHumidity = avgHumidity?.let { DailyRelativeHumidity(average = it.percent) },
+                pressure = avgPressureHpa?.let { DailyPressure(average = it.hectopascals) }
             )
         }
     }

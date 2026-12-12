@@ -65,6 +65,11 @@ import org.breezyweather.domain.settings.SettingsManager
 import org.breezyweather.domain.weather.model.getFullLabel
 import org.breezyweather.domain.weather.model.getRangeContentDescriptionSummary
 import org.breezyweather.domain.weather.model.getRangeSummary
+// --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.personal.ui.common.ModelIndicatorChip
+import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadChartHost
+import org.breezyweather.personal.ui.uncertainty.SpreadMetric
+// --- END PERSONAL FORK HOOKUP ---
 import org.breezyweather.ui.common.charts.compose.BreezyLineChart
 import org.breezyweather.ui.common.charts.compose.TimeTopAxisItemPlacer
 import org.breezyweather.unit.formatting.UnitWidth
@@ -152,20 +157,32 @@ fun DetailsHumidity(
             vertical = dimensionResource(R.dimen.small_margin)
         )
     ) {
+        // --- PERSONAL FORK HOOKUP ---
+        item(key = "model_indicator") {
+            ModelIndicatorChip(location = location, screen = DetailScreen.TAG_HUMIDITY)
+        }
+        // --- END PERSONAL FORK HOOKUP ---
         item {
             HumidityHeader(location, daily, activeHumidityItem, defaultHumidityValue)
         }
         item {
             Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))
         }
-        if (mappedHumidityValues.size >= DetailScreen.CHART_MIN_COUNT) {
-            item {
-                HumidityChart(location, mappedHumidityValues, daily, humidityMarkerVisibilityListener)
+        item {
+            // --- PERSONAL FORK HOOKUP ---
+            EnsembleSpreadChartHost(
+                location = location,
+                daily = daily,
+                hourlyList = hourlyList,
+                metric = SpreadMetric.HUMIDITY
+            ) {
+                if (mappedHumidityValues.size >= DetailScreen.CHART_MIN_COUNT) {
+                    HumidityChart(location, mappedHumidityValues, daily, humidityMarkerVisibilityListener)
+                } else {
+                    UnavailableChart(mappedHumidityValues.size)
+                }
             }
-        } else {
-            item {
-                UnavailableChart(mappedHumidityValues.size)
-            }
+            // --- END PERSONAL FORK HOOKUP ---
         }
         // TODO: Daily summary
         item {
