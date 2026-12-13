@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import breezyweather.domain.location.model.Location
 import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.breezyweather.R
 import org.breezyweather.common.extensions.plus
@@ -72,6 +73,60 @@ import org.breezyweather.ui.settings.preference.smallSeparatorItem
 import org.breezyweather.ui.settings.preference.switchPreferenceItem
 import kotlin.math.roundToInt
 
+data class ThresholdAlertsUiState(
+    val isLoaded: Boolean = false,
+    val locations: List<Location> = emptyList(),
+    val selectedLocationId: String? = null,
+    val configsById: Map<String, LocationAlertConfig> = emptyMap(),
+) {
+    val selectedLocation: Location?
+        get() = locations.firstOrNull { it.formattedId == selectedLocationId } ?: locations.firstOrNull()
+
+    val selectedLocationKey: String
+        get() = selectedLocation?.formattedId ?: Location.CURRENT_POSITION_ID
+
+    val currentConfig: LocationAlertConfig
+        get() = configsById[selectedLocationKey] ?: LocationAlertConfig(locationId = selectedLocationKey)
+}
+
+internal fun reduceLocationsLoaded(
+    current: ThresholdAlertsUiState,
+    loadedLocations: List<Location>,
+    loadedConfigs: Map<String, LocationAlertConfig>,
+): ThresholdAlertsUiState {
+    val distinctLocations = loadedLocations.distinctBy { it.formattedId }
+    val nextSelectedId = if (
+        current.selectedLocationId != null &&
+        distinctLocations.any { it.formattedId == current.selectedLocationId }
+    ) {
+        current.selectedLocationId
+    } else {
+        distinctLocations.firstOrNull()?.formattedId
+    }
+    return current.copy(
+        isLoaded = true,
+        locations = distinctLocations,
+        selectedLocationId = nextSelectedId,
+        configsById = loadedConfigs
+    )
+}
+
+internal fun reduceSelectLocation(
+    current: ThresholdAlertsUiState,
+    locationId: String,
+): ThresholdAlertsUiState {
+    return current.copy(selectedLocationId = locationId)
+}
+
+internal fun reduceConfigUpdated(
+    current: ThresholdAlertsUiState,
+    updatedConfig: LocationAlertConfig,
+): ThresholdAlertsUiState {
+    return current.copy(
+        configsById = current.configsById + (updatedConfig.locationId to updatedConfig)
+    )
+}
+
 @Composable
 fun ThresholdAlertsSettingsScreen(
     context: Context,
@@ -94,31 +149,34 @@ fun ThresholdAlertsSettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    var locations by remember { mutableStateOf<List<Location>>(emptyList()) }
-    var selectedLocationId by remember { mutableStateOf<String?>(null) }
-    var configsById by remember { mutableStateOf(store.getAllConfigs()) }
+    var uiState by remember {
+        mutableStateOf(
+            ThresholdAlertsUiState(
+                configsById = runCatching { store.getAllConfigs() }.getOrDefault(emptyMap())
+            )
+        )
+    }
 
     LaunchedEffect(Unit) {
-        val loaded = locationRepository.getAllLocations()
-        locations = loaded
-        if (selectedLocationId == null || loaded.none { it.formattedId == selectedLocationId }) {
-            selectedLocationId = loaded.firstOrNull()?.formattedId
+        val loaded = try {
+            locationRepository.getAllLocations()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            emptyList()
         }
-        configsById = store.getAllConfigs()
-    }
-
-    val selectedLocation = remember(locations, selectedLocationId) {
-        locations.firstOrNull { it.formattedId == selectedLocationId } ?: locations.firstOrNull()
-    }
-    val selectedId = selectedLocation?.formattedId ?: Location.CURRENT_POSITION_ID
-    val currentConfig = remember(configsById, selectedId) {
-        configsById[selectedId] ?: LocationAlertConfig(locationId = selectedId)
+        val latestConfigs = runCatching { store.getAllConfigs() }.getOrDefault(emptyMap())
+        uiState = reduceLocationsLoaded(
+            current = uiState,
+            loadedLocations = loaded,
+            loadedConfigs = latestConfigs
+        )
     }
 
     fun updateConfig(transform: (LocationAlertConfig) -> LocationAlertConfig) {
-        val updated = transform(currentConfig)
+        val updated = transform(uiState.currentConfig)
         store.saveConfig(updated)
-        configsById = configsById + (updated.locationId to updated)
+        uiState = reduceConfigUpdated(uiState, updated)
     }
 
     val backgroundUpdatesDisabled =
@@ -180,7 +238,12 @@ fun ThresholdAlertsSettingsScreen(
                 }
             }
 
-            if (locations.isEmpty()) {
+            val activeLocation = uiState.selectedLocation
+            val activeConfig = uiState.currentConfig
+            val allLocations = uiState.locations
+            val allConfigsById = uiState.configsById
+
+            if (activeLocation == null) {
                 item(key = "personal_alerts_empty_locations") {
                     Material3ExpressiveCardListItem(isFirst = true, isLast = true) {
                         Text(
@@ -192,12 +255,12 @@ fun ThresholdAlertsSettingsScreen(
                     }
                 }
             } else {
-                val loc = selectedLocation!!
+                val loc = activeLocation
                 val locationName = loc.getPlace(context)
                 val forecastModelName = runner.resolveSourceDisplayName(loc.forecastSource)
                 val aqiModelName = runner.resolveSourceDisplayName(loc.airQualitySource ?: loc.forecastSource)
 
-                if (locations.size > 1) {
+                if (allLocations.size > 1) {
                     item(key = "personal_alerts_location_chips") {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -205,12 +268,12 @@ fun ThresholdAlertsSettingsScreen(
                                 .fillMaxWidth()
                                 .padding(bottom = dimensionResource(R.dimen.small_margin))
                         ) {
-                            items(locations, key = { it.formattedId }) { itemLoc ->
-                                val itemEnabled = configsById[itemLoc.formattedId]?.enabled == true
+                            items(allLocations, key = { it.formattedId }) { itemLoc ->
+                                val itemEnabled = allConfigsById[itemLoc.formattedId]?.enabled == true
                                 val isSelected = itemLoc.formattedId == loc.formattedId
                                 FilterChip(
                                     selected = isSelected,
-                                    onClick = { selectedLocationId = itemLoc.formattedId },
+                                    onClick = { uiState = reduceSelectLocation(uiState, itemLoc.formattedId) },
                                     label = { Text(itemLoc.getPlace(context)) },
                                     leadingIcon = if (itemEnabled) {
                                         {
@@ -255,7 +318,7 @@ fun ThresholdAlertsSettingsScreen(
                                 ctx.getString(R.string.personal_alerts_enable_off, locationName)
                             }
                         },
-                        checked = currentConfig.enabled,
+                        checked = activeConfig.enabled,
                         withState = false,
                         enabled = hasNotificationPermission,
                         isFirst = true,
@@ -266,7 +329,7 @@ fun ThresholdAlertsSettingsScreen(
                     )
                 }
 
-                val controlsEnabled = hasNotificationPermission && currentConfig.enabled
+                val controlsEnabled = hasNotificationPermission && activeConfig.enabled
 
                 largeSeparatorItem()
 
@@ -277,7 +340,7 @@ fun ThresholdAlertsSettingsScreen(
                         titleId = titleId,
                         summaryOnId = R.string.settings_enabled,
                         summaryOffId = R.string.settings_disabled,
-                        checked = currentConfig.rainEnabled,
+                        checked = activeConfig.rainEnabled,
                         withState = false,
                         enabled = controlsEnabled,
                         isFirst = true,
@@ -289,7 +352,7 @@ fun ThresholdAlertsSettingsScreen(
                 }
                 smallSeparatorItem()
                 item(key = "personal_alerts_rain_mode") {
-                    val rainActive = controlsEnabled && currentConfig.rainEnabled
+                    val rainActive = controlsEnabled && activeConfig.rainEnabled
                     Material3ExpressiveCardListItem(
                         elevation = if (rainActive) defaultCardListItemElevation else 0.dp,
                         isFirst = false,
@@ -311,7 +374,7 @@ fun ThresholdAlertsSettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 FilterChip(
-                                    selected = currentConfig.rainMatchMode == RainMatchMode.EITHER,
+                                    selected = activeConfig.rainMatchMode == RainMatchMode.EITHER,
                                     enabled = rainActive,
                                     onClick = {
                                         updateConfig { it.copy(rainMatchMode = RainMatchMode.EITHER) }
@@ -321,7 +384,7 @@ fun ThresholdAlertsSettingsScreen(
                                     }
                                 )
                                 FilterChip(
-                                    selected = currentConfig.rainMatchMode == RainMatchMode.BOTH,
+                                    selected = activeConfig.rainMatchMode == RainMatchMode.BOTH,
                                     enabled = rainActive,
                                     onClick = {
                                         updateConfig { it.copy(rainMatchMode = RainMatchMode.BOTH) }
@@ -340,17 +403,17 @@ fun ThresholdAlertsSettingsScreen(
                         title = stringResource(R.string.personal_alerts_rain_prob_title),
                         valueText = stringResource(
                             R.string.personal_alerts_rain_prob_value,
-                            currentConfig.rainProbThresholdPct
+                            activeConfig.rainProbThresholdPct
                         ),
-                        value = currentConfig.rainProbThresholdPct.toFloat(),
+                        value = activeConfig.rainProbThresholdPct.toFloat(),
                         valueRange = 10f..100f,
                         steps = 17,
-                        enabled = controlsEnabled && currentConfig.rainEnabled,
+                        enabled = controlsEnabled && activeConfig.rainEnabled,
                         isFirst = false,
                         isLast = false,
                         onValueChange = { raw ->
                             val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(10, 100)
-                            if (snapped != currentConfig.rainProbThresholdPct) {
+                            if (snapped != activeConfig.rainProbThresholdPct) {
                                 updateConfig { it.copy(rainProbThresholdPct = snapped) }
                             }
                         }
@@ -362,17 +425,17 @@ fun ThresholdAlertsSettingsScreen(
                         title = stringResource(R.string.personal_alerts_rain_intensity_title),
                         valueText = stringResource(
                             R.string.personal_alerts_rain_intensity_value,
-                            currentConfig.rainIntensityThresholdMmH
+                            activeConfig.rainIntensityThresholdMmH
                         ),
-                        value = currentConfig.rainIntensityThresholdMmH.toFloat(),
+                        value = activeConfig.rainIntensityThresholdMmH.toFloat(),
                         valueRange = 0.5f..50.0f,
                         steps = 98,
-                        enabled = controlsEnabled && currentConfig.rainEnabled,
+                        enabled = controlsEnabled && activeConfig.rainEnabled,
                         isFirst = false,
                         isLast = true,
                         onValueChange = { raw ->
                             val snapped = ((raw * 2f).roundToInt() / 2.0).coerceIn(0.5, 50.0)
-                            if (snapped != currentConfig.rainIntensityThresholdMmH) {
+                            if (snapped != activeConfig.rainIntensityThresholdMmH) {
                                 updateConfig { it.copy(rainIntensityThresholdMmH = snapped) }
                             }
                         }
@@ -389,7 +452,7 @@ fun ThresholdAlertsSettingsScreen(
                         titleId = titleId,
                         summaryOnId = R.string.settings_enabled,
                         summaryOffId = R.string.settings_disabled,
-                        checked = currentConfig.uvEnabled,
+                        checked = activeConfig.uvEnabled,
                         withState = false,
                         enabled = controlsEnabled,
                         isFirst = true,
@@ -405,18 +468,18 @@ fun ThresholdAlertsSettingsScreen(
                         title = stringResource(R.string.personal_alerts_uv_threshold_title),
                         valueText = stringResource(
                             R.string.personal_alerts_uv_threshold_value,
-                            currentConfig.uvThreshold,
-                            UsAqiCalculator.uvCategoryLabel(currentConfig.uvThreshold)
+                            activeConfig.uvThreshold,
+                            UsAqiCalculator.uvCategoryLabel(activeConfig.uvThreshold)
                         ),
-                        value = currentConfig.uvThreshold.toFloat(),
+                        value = activeConfig.uvThreshold.toFloat(),
                         valueRange = 1.0f..15.0f,
                         steps = 27,
-                        enabled = controlsEnabled && currentConfig.uvEnabled,
+                        enabled = controlsEnabled && activeConfig.uvEnabled,
                         isFirst = false,
                         isLast = true,
                         onValueChange = { raw ->
                             val snapped = ((raw * 2f).roundToInt() / 2.0).coerceIn(1.0, 15.0)
-                            if (snapped != currentConfig.uvThreshold) {
+                            if (snapped != activeConfig.uvThreshold) {
                                 updateConfig { it.copy(uvThreshold = snapped) }
                             }
                         }
@@ -433,7 +496,7 @@ fun ThresholdAlertsSettingsScreen(
                         titleId = titleId,
                         summaryOnId = R.string.settings_enabled,
                         summaryOffId = R.string.settings_disabled,
-                        checked = currentConfig.aqiEnabled,
+                        checked = activeConfig.aqiEnabled,
                         withState = false,
                         enabled = controlsEnabled,
                         isFirst = true,
@@ -449,18 +512,18 @@ fun ThresholdAlertsSettingsScreen(
                         title = stringResource(R.string.personal_alerts_aqi_threshold_title),
                         valueText = stringResource(
                             R.string.personal_alerts_aqi_threshold_value,
-                            currentConfig.aqiThresholdUs,
-                            UsAqiCalculator.usAqiCategoryLabel(currentConfig.aqiThresholdUs)
+                            activeConfig.aqiThresholdUs,
+                            UsAqiCalculator.usAqiCategoryLabel(activeConfig.aqiThresholdUs)
                         ),
-                        value = currentConfig.aqiThresholdUs.toFloat(),
+                        value = activeConfig.aqiThresholdUs.toFloat(),
                         valueRange = 25f..300f,
                         steps = 54,
-                        enabled = controlsEnabled && currentConfig.aqiEnabled,
+                        enabled = controlsEnabled && activeConfig.aqiEnabled,
                         isFirst = false,
                         isLast = false,
                         onValueChange = { raw ->
                             val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(25, 300)
-                            if (snapped != currentConfig.aqiThresholdUs) {
+                            if (snapped != activeConfig.aqiThresholdUs) {
                                 updateConfig { it.copy(aqiThresholdUs = snapped) }
                             }
                         }
@@ -471,9 +534,9 @@ fun ThresholdAlertsSettingsScreen(
                     SwitchPreferenceView(
                         title = stringResource(titleId),
                         summary = { ctx, _ -> ctx.getString(R.string.personal_alerts_aqi_live_summary) },
-                        checked = currentConfig.includeLiveNearbyAqi,
+                        checked = activeConfig.includeLiveNearbyAqi,
                         withState = false,
-                        enabled = controlsEnabled && currentConfig.aqiEnabled,
+                        enabled = controlsEnabled && activeConfig.aqiEnabled,
                         isFirst = false,
                         isLast = true,
                         onValueChanged = { checked ->
@@ -493,9 +556,9 @@ fun ThresholdAlertsSettingsScreen(
                         summary = stringResource(R.string.personal_alerts_cooldown_summary),
                         valueText = stringResource(
                             R.string.personal_alerts_cooldown_value,
-                            currentConfig.cooldownHours
+                            activeConfig.cooldownHours
                         ),
-                        value = currentConfig.cooldownHours.toFloat(),
+                        value = activeConfig.cooldownHours.toFloat(),
                         valueRange = 1f..24f,
                         steps = 22,
                         enabled = controlsEnabled,
@@ -503,7 +566,7 @@ fun ThresholdAlertsSettingsScreen(
                         isLast = false,
                         onValueChange = { raw ->
                             val snapped = raw.roundToInt().coerceIn(1, 24)
-                            if (snapped != currentConfig.cooldownHours) {
+                            if (snapped != activeConfig.cooldownHours) {
                                 updateConfig { it.copy(cooldownHours = snapped) }
                             }
                         }

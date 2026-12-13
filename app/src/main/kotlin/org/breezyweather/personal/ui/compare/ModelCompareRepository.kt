@@ -17,6 +17,8 @@ import org.breezyweather.common.source.NonFreeNetSource
 import org.breezyweather.common.source.RemovedSource
 import org.breezyweather.domain.weather.model.getIndex
 import org.breezyweather.sources.SourceManager
+import org.breezyweather.sources.personal.googleweather.GoogleMetNetService
+import org.breezyweather.sources.personal.googleweather.GoogleWeatherNextService
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -55,8 +57,9 @@ class ModelCompareRepository internal constructor(
                     source.isFeatureSupportedForLocation(location, SourceFeature.FORECAST)
                 val supportsAqi = source.supportedFeatures.containsKey(SourceFeature.AIR_QUALITY) &&
                     source.isFeatureSupportedForLocation(location, SourceFeature.AIR_QUALITY)
+                val supportsMetNetShortRange = source is GoogleMetNetService
 
-                if (!supportsForecast && !supportsAqi) return@runCatching
+                if (!supportsForecast && !supportsAqi && !supportsMetNetShortRange) return@runCatching
 
                 val configured = (source !is ConfigurableSource) || source.isConfigured
                 options += CompareModelOption(
@@ -64,7 +67,7 @@ class ModelCompareRepository internal constructor(
                     sourceId = source.id,
                     displayName = source.name,
                     isConfigured = configured,
-                    supportsForecast = supportsForecast,
+                    supportsForecast = supportsForecast || supportsMetNetShortRange,
                     supportsAirQuality = supportsAqi
                 )
 
@@ -196,7 +199,11 @@ class ModelCompareRepository internal constructor(
         return try {
             val wrapper = withContext(Dispatchers.IO) {
                 withTimeout(FETCH_TIMEOUT_MS) {
-                    source.requestWeather(context, effectiveLocation, requestedFeatures).awaitFirst()
+                    if (source is GoogleMetNetService) {
+                        source.requestShortRangePrecipitation(context, effectiveLocation).awaitFirst()
+                    } else {
+                        source.requestWeather(context, effectiveLocation, requestedFeatures).awaitFirst()
+                    }
                 }
             }
             val points = convertWrapperToRawPoints(wrapper)
@@ -283,7 +290,8 @@ class ModelCompareRepository internal constructor(
         private val PRIORITY_MODEL_ORDER = listOf(
             "panahon_atmo",
             "ecmwf_aifs_personal",
-            "google_weather_personal",
+            GoogleWeatherNextService.SOURCE_ID,
+            GoogleMetNetService.SOURCE_ID,
             "openmeteo_ensemble_personal",
             "openmeteo",
             ECMWF_VIRTUAL_COMPARE_ID,
@@ -296,7 +304,7 @@ class ModelCompareRepository internal constructor(
             ECMWF_VIRTUAL_COMPARE_ID,
             "ecmwf_aifs_personal",
             "panahon_atmo",
-            "google_weather_personal",
+            GoogleWeatherNextService.SOURCE_ID,
             "openmeteo_ensemble_personal",
             "openmeteo",
             "metno"

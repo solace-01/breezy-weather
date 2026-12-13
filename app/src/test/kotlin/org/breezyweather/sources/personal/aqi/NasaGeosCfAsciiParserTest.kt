@@ -62,7 +62,7 @@ class NasaGeosCfAsciiParserTest {
         // Verify exact floating-point mol/mol -> ug/m3 unit conversion
         NasaGeosCfAsciiParser.molPerMolToUgM3(1.775e-8, 48.0).shouldNotBeNull() shouldBe (34.85 plusOrMinus 0.05)
         NasaGeosCfAsciiParser.molPerMolToUgM3(2.023e-9, 46.01).shouldNotBeNull() shouldBe (3.81 plusOrMinus 0.05)
-        NasaGeosCfAsciiParser.molPerMolToUgM3(1.462e-9, 64.06).shouldNotBeNull() shouldBe (3.83 plusOrMinus 0.05)
+        NasaGeosCfAsciiParser.molPerMolToUgM3(1.462e-9, 64.04).shouldNotBeNull() shouldBe (3.83 plusOrMinus 0.05)
         NasaGeosCfAsciiParser.molPerMolToUgM3(8.551e-8, 28.01).shouldNotBeNull() shouldBe (97.96 plusOrMinus 0.1)
 
         val firstKey = ISO8601Utils.parse("2026-12-10T09:00:00Z")
@@ -189,5 +189,38 @@ class NasaGeosCfAsciiParserTest {
         val wrapper = NasaGeosCfAsciiParser.parseOpenMeteoAirQualityFallback(jsonBody)
         wrapper.current.shouldNotBeNull().getIndex().shouldNotBeNull()
         wrapper.hourlyForecast.shouldNotBeNull() shouldHaveSize 2
+    }
+
+    @Test
+    fun `verifies Sto Tomas live GEOS-CF v2 all 6 pollutants and explains PM10-driven AQI`() {
+        val liveStoTomasSnippet = """
+            co, [1][1][1][1]
+            [0][0][0], 8.690404E-8
+            time, [1]
+            739963.3958333334
+            no2, [1][1][1][1]
+            [0][0][0], 2.1682354E-9
+            o3, [1][1][1][1]
+            [0][0][0], 2.0372681E-8
+            pm10_rh35, [1][1][1][1]
+            [0][0][0], 61.38
+            pm25_rh35, [1][1][1][1]
+            [0][0][0], 5.74
+            so2, [1][1][1][1]
+            [0][0][0], 1.3969839E-9
+        """.trimIndent()
+
+        val wrapper = NasaGeosCfAsciiParser.parse(liveStoTomasSnippet)
+        val aq = wrapper.current.shouldNotBeNull()
+        aq.pM25?.inMicrogramsPerCubicMeter.shouldNotBeNull() shouldBe (6.0 plusOrMinus 0.01)
+        aq.pM10?.inMicrogramsPerCubicMeter.shouldNotBeNull() shouldBe (61.0 plusOrMinus 0.01)
+        aq.o3?.inMicrogramsPerCubicMeter.shouldNotBeNull() shouldBe (40.0 plusOrMinus 0.01)
+        aq.nO2?.inMicrogramsPerCubicMeter.shouldNotBeNull() shouldBe (4.0 plusOrMinus 0.01)
+        aq.sO2?.inMicrogramsPerCubicMeter.shouldNotBeNull() shouldBe (4.0 plusOrMinus 0.01)
+        aq.cO?.inMilligramsPerCubicMeter.shouldNotBeNull() shouldBe (0.100 plusOrMinus 0.005)
+        // Overall Plume AQI is driven by PM10 (61 ug/m3 -> ~73) even when PM2.5 is ~6 ug/m3 (~23)
+        aq.getIndex(org.breezyweather.domain.weather.index.PollutantIndex.PM25).shouldNotBeNull() shouldBe 23
+        aq.getIndex(org.breezyweather.domain.weather.index.PollutantIndex.PM10).shouldNotBeNull() shouldBe 73
+        aq.getIndex().shouldNotBeNull() shouldBe 73
     }
 }

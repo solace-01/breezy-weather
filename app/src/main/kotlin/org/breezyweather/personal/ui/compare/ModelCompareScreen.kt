@@ -219,11 +219,11 @@ internal fun ModelCompareScreen(
                 uiState.modelStatuses
             ) {
                 val optionById = uiState.availableModels.associateBy { it.compareId }
-                uiState.selectedModelIds.mapIndexedNotNull { colorIdx, compareId ->
-                    val option = optionById[compareId] ?: return@mapIndexedNotNull null
+                uiState.selectedModelIds.mapNotNull { compareId ->
+                    val option = optionById[compareId] ?: return@mapNotNull null
                     val status = uiState.modelStatuses[compareId] as? ModelFetchStatus.Loaded
-                        ?: return@mapIndexedNotNull null
-                    Triple(option, colorIdx, status.forecast)
+                        ?: return@mapNotNull null
+                    Triple(option, CompareModelColorRegistry.colorIndexFor(compareId), status.forecast)
                 }
             }
 
@@ -397,11 +397,10 @@ private fun ModelSelectorSection(
             modifier = Modifier.fillMaxWidth()
         ) {
             items(availableModels, key = { it.compareId }) { option ->
-                val selectedIdx = selectedModelIds.indexOf(option.compareId)
-                val isSelected = selectedIdx >= 0
+                val isSelected = option.compareId in selectedModelIds
                 val status = modelStatuses[option.compareId]
                 val swatchColor = if (isSelected) {
-                    palette[selectedIdx % palette.size]
+                    palette[CompareModelColorRegistry.colorIndexFor(option.compareId) % palette.size]
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 }
@@ -628,7 +627,7 @@ private fun ComparisonChartCard(
         drawableSeries.isNotEmpty() && snapshot.windowEndMs > snapshot.windowStartMs
     }
 
-    var scrubbedSlotMs: Long? by remember(snapshot) { mutableStateOf(null) }
+    val scrubbedSlotState = remember(snapshot) { mutableStateOf<Long?>(null) }
 
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -643,7 +642,7 @@ private fun ComparisonChartCard(
             ScrubReadoutBanner(
                 location = location,
                 horizon = horizon,
-                scrubbedSlotMs = scrubbedSlotMs,
+                scrubbedSlotProvider = { scrubbedSlotState.value },
                 activeSeries = activeSeries,
                 palette = palette,
                 convert = convertFromCanonical,
@@ -731,10 +730,16 @@ private fun ComparisonChartCard(
 
                 val markerVisibilityListener = remember(snapshot) {
                     object : CartesianMarkerVisibilityListener {
+                        private var lastSnappedSlot: Long? = null
+
                         override fun onShown(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
                             val rawX = targets.firstOrNull()?.x?.toLong()
-                            scrubbedSlotMs = rawX?.let { x ->
+                            val snapped = rawX?.let { x ->
                                 snapshot.canonicalSlotsMs.minByOrNull { abs(it - x) }
+                            }
+                            if (snapped != lastSnappedSlot) {
+                                lastSnappedSlot = snapped
+                                scrubbedSlotState.value = snapped
                             }
                         }
 
@@ -743,22 +748,40 @@ private fun ComparisonChartCard(
                         }
 
                         override fun onHidden(marker: CartesianMarker) {
-                            scrubbedSlotMs = null
+                            if (lastSnappedSlot != null) {
+                                lastSnappedSlot = null
+                                scrubbedSlotState.value = null
+                            }
                         }
                     }
                 }
 
-                val timeValueFormatter = CartesianValueFormatter { _, value, _ ->
-                    if (!value.isFinite()) {
-                        ""
-                    } else {
-                        val date = Date(value.toLong())
-                        if (horizon == CompareHorizon.HOURS_48) {
-                            "${date.getWeek(location, context)} ${date.getFormattedTime(location, context, context.is12Hour)}"
+                val timeValueFormatter = remember(location, context, horizon) {
+                    CartesianValueFormatter { _, value, _ ->
+                        if (!value.isFinite()) {
+                            ""
                         } else {
-                            date.getFormattedTime(location, context, context.is12Hour)
+                            val date = Date(value.toLong())
+                            if (horizon == CompareHorizon.HOURS_48) {
+                                "${date.getWeek(location, context)} ${date.getFormattedTime(location, context, context.is12Hour)}"
+                            } else {
+                                date.getFormattedTime(location, context, context.is12Hour)
+                            }
                         }
                     }
+                }
+                val endAxisValueFormatter = remember(formatDisplayValue) {
+                    CartesianValueFormatter { _, value, _ ->
+                        if (value.isFinite()) formatDisplayValue(value) else ""
+                    }
+                }
+                val rangeProvider = remember(snapshot.windowStartMs, snapshot.windowEndMs, minY, maxY) {
+                    CartesianLayerRangeProvider.fixed(
+                        minX = snapshot.windowStartMs.toDouble(),
+                        maxX = snapshot.windowEndMs.toDouble(),
+                        minY = minY,
+                        maxY = maxY
+                    )
                 }
 
                 val marker = rememberDefaultCartesianMarker(
@@ -800,28 +823,23 @@ private fun ComparisonChartCard(
                         interpolator = LineCartesianLayer.Interpolator.Sharp
                     )
                 }
-                val activeLines = drawableSeries.map { seriesData ->
-                    paletteLines[seriesData.colorIndex % paletteLines.size]
+                val activeLines = remember(drawableSeries, paletteLines) {
+                    drawableSeries.map { seriesData ->
+                        paletteLines[seriesData.colorIndex % paletteLines.size]
+                    }
                 }
 
                 CartesianChartHost(
                     chart = rememberCartesianChart(
                         rememberLineCartesianLayer(
                             lineProvider = LineCartesianLayer.LineProvider.series(activeLines),
-                            rangeProvider = CartesianLayerRangeProvider.fixed(
-                                minX = snapshot.windowStartMs.toDouble(),
-                                maxX = snapshot.windowEndMs.toDouble(),
-                                minY = minY,
-                                maxY = maxY
-                            ),
+                            rangeProvider = rangeProvider,
                             verticalAxisPosition = Axis.Position.Vertical.End
                         ),
                         endAxis = VerticalAxis.rememberEnd(
                             line = rememberAxisLineComponent(fill = Fill(lineColor)),
                             label = rememberAxisLabelComponent(style = TextStyle(color = labelColor)),
-                            valueFormatter = { _, value, _ ->
-                                if (value.isFinite()) formatDisplayValue(value) else ""
-                            },
+                            valueFormatter = endAxisValueFormatter,
                             tick = rememberAxisTickComponent(fill = Fill(lineColor)),
                             guideline = rememberAxisGuidelineComponent(fill = Fill(lineColor)),
                             itemPlacer = remember(yStep) { VerticalAxis.ItemPlacer.step({ yStep }) }
@@ -853,6 +871,11 @@ private fun ComparisonChartCard(
             }
 
             if (snapshot.alignedSeries.isNotEmpty()) {
+                val isPrecipProb = metric == CompareMetric.PRECIPITATION &&
+                    precipSubMode == PrecipSubMode.PROBABILITY_PCT
+                val hasAtmoAmountOnlyNote = isPrecipProb && snapshot.alignedSeries.any {
+                    it.compareId == "panahon_atmo" && it.hourlyValues.isEmpty()
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -862,6 +885,7 @@ private fun ComparisonChartCard(
                     snapshot.alignedSeries.forEach { seriesData ->
                         val color = palette[seriesData.colorIndex % palette.size]
                         val hasData = seriesData.hourlyValues.isNotEmpty()
+                        val isAtmoProbEmpty = isPrecipProb && seriesData.compareId == "panahon_atmo" && !hasData
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
@@ -872,10 +896,10 @@ private fun ComparisonChartCard(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (hasData) {
-                                    seriesData.displayName
-                                } else {
-                                    "${seriesData.displayName} (${stringResource(R.string.personal_compare_model_no_data)})"
+                                text = when {
+                                    hasData -> seriesData.displayName
+                                    isAtmoProbEmpty -> "${seriesData.displayName} (${stringResource(R.string.personal_compare_amount_only_short)})"
+                                    else -> "${seriesData.displayName} (${stringResource(R.string.personal_compare_model_no_data)})"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (hasData) {
@@ -887,6 +911,14 @@ private fun ComparisonChartCard(
                         }
                     }
                 }
+                if (hasAtmoAmountOnlyNote) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.personal_compare_atmo_amount_only),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
@@ -896,13 +928,14 @@ private fun ComparisonChartCard(
 private fun ScrubReadoutBanner(
     location: Location,
     horizon: CompareHorizon,
-    scrubbedSlotMs: Long?,
+    scrubbedSlotProvider: () -> Long?,
     activeSeries: List<AlignedModelSeries>,
     palette: List<Color>,
     convert: (Double) -> Double,
     formatDisplayValue: (Double) -> String,
 ) {
     val context = LocalContext.current
+    val scrubbedSlotMs = scrubbedSlotProvider()
     if (scrubbedSlotMs == null) {
         Text(
             text = stringResource(R.string.personal_compare_scrub_hint),
@@ -1211,14 +1244,22 @@ private fun modelPalette(isLightTheme: Boolean): List<Color> {
             Color(0xFF1B6EF3),
             Color(0xFFD9534F),
             Color(0xFF1F9D68),
-            Color(0xFF8B5CF6)
+            Color(0xFF00897B),
+            Color(0xFF8B5CF6),
+            Color(0xFFE06D3B),
+            Color(0xFF0288D1),
+            Color(0xFFAD1457)
         )
     } else {
         listOf(
             Color(0xFF7CB4FF),
             Color(0xFFFF8A80),
             Color(0xFF6EE7B7),
-            Color(0xFFC4B5FD)
+            Color(0xFF4DB6AC),
+            Color(0xFFC4B5FD),
+            Color(0xFFFFB74D),
+            Color(0xFF4FC3F7),
+            Color(0xFFF48FB1)
         )
     }
 }

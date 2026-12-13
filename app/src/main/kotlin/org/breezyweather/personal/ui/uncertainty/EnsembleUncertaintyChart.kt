@@ -383,15 +383,15 @@ fun EnsembleSpreadChartHost(
                         speedUnit = speedUnit,
                         pressureUnit = pressureUnit
                     )
-                    EnsembleUncertaintyChartContent(
-                        location = location,
-                        startingDate = startingDate,
-                        endingDate = endingDate,
-                        metric = metric,
-                        series = spreadSeries,
-                        isOverlayMode = !isNativeEnsemble && spreadSeries.primaryPoints.size >= 2,
-                        activeModelName = activeModelName,
-                        formatValue = { value ->
+                    val formatValueLambda = remember(
+                        context,
+                        metric,
+                        temperatureUnit,
+                        precipitationUnit,
+                        speedUnit,
+                        pressureUnit
+                    ) {
+                        { value: Double ->
                             formatMetricValue(
                                 context = context,
                                 metric = metric,
@@ -401,7 +401,17 @@ fun EnsembleSpreadChartHost(
                                 speedUnit = speedUnit,
                                 pressureUnit = pressureUnit
                             )
-                        },
+                        }
+                    }
+                    EnsembleUncertaintyChartContent(
+                        location = location,
+                        startingDate = startingDate,
+                        endingDate = endingDate,
+                        metric = metric,
+                        series = spreadSeries,
+                        isOverlayMode = !isNativeEnsemble && spreadSeries.primaryPoints.size >= 2,
+                        activeModelName = activeModelName,
+                        formatValue = formatValueLambda,
                         yStep = yStep
                     )
                 }
@@ -449,8 +459,19 @@ private fun EnsembleUncertaintyChartContent(
 
     val markerVisibilityListener = remember(series) {
         object : CartesianMarkerVisibilityListener {
+            private var lastSnappedTs: Long? = null
+
             override fun onShown(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                activeTimestampState.value = targets.firstOrNull()?.x?.toLong()
+                val rawX = targets.firstOrNull()?.x?.toLong()
+                val snapped = rawX?.let { x ->
+                    series.points.minByOrNull { abs(it.timestampEpochMs - x) }
+                        ?.takeIf { abs(it.timestampEpochMs - x) <= SCRUB_MATCH_TOLERANCE_MS }
+                        ?.timestampEpochMs ?: x
+                }
+                if (snapped != lastSnappedTs) {
+                    lastSnappedTs = snapped
+                    activeTimestampState.value = snapped
+                }
             }
 
             override fun onUpdated(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
@@ -458,7 +479,10 @@ private fun EnsembleUncertaintyChartContent(
             }
 
             override fun onHidden(marker: CartesianMarker) {
-                activeTimestampState.value = null
+                if (lastSnappedTs != null) {
+                    lastSnappedTs = null
+                    activeTimestampState.value = null
+                }
             }
         }
     }
@@ -490,9 +514,6 @@ private fun EnsembleUncertaintyChartContent(
         }
     }
 
-    val pointByTime = remember(series) {
-        series.points.associateBy { it.timestampEpochMs }
-    }
     val timeValueFormatter = remember(location.timeZone, context.is12Hour) {
         CartesianValueFormatter { _, value, _ ->
             Date(value.toLong()).getFormattedTime(location, context, context.is12Hour)
@@ -503,15 +524,21 @@ private fun EnsembleUncertaintyChartContent(
     }
 
     val formatValueState by rememberUpdatedState(formatValue)
-    val markerFormatter = remember(series, pointByTime, location) {
+    val markerFormatter = remember(series, isOverlayMode, location) {
         DefaultCartesianMarker.ValueFormatter { _, targets ->
             val x = targets.firstOrNull()?.x?.toLong()
-            val pt = x?.let { px ->
-                pointByTime[px] ?: series.points.minByOrNull { abs(it.timestampEpochMs - px) }
+            val resolved = x?.let { px ->
+                EnsembleSpreadExtractor.resolveMarkerDisplayValue(
+                    series = series,
+                    targetX = px,
+                    isOverlayMode = isOverlayMode,
+                    toleranceMs = SCRUB_MATCH_TOLERANCE_MS
+                )
             }
-            if (pt != null) {
-                val time = Date(pt.timestampEpochMs).getFormattedTime(location, context, context.is12Hour)
-                "$time · ${formatValueState(pt.stats.mean)}"
+            if (resolved != null) {
+                val (ts, displayValue) = resolved
+                val time = Date(ts).getFormattedTime(location, context, context.is12Hour)
+                "$time · ${formatValueState(displayValue)}"
             } else {
                 ""
             }

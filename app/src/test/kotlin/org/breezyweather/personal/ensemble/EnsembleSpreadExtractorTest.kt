@@ -8,6 +8,8 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadExtractor
 import org.breezyweather.personal.ui.uncertainty.PrimaryChartPoint
+import org.breezyweather.personal.ui.uncertainty.SpreadChartPoint
+import org.breezyweather.personal.ui.uncertainty.SpreadDaySeries
 import org.breezyweather.personal.ui.uncertainty.SpreadMetric
 import org.junit.jupiter.api.Test
 import java.util.Calendar
@@ -194,6 +196,42 @@ class EnsembleSpreadExtractorTest {
         pressureSeries.maxY shouldBe 1025.0
         EnsembleSpreadExtractor.hasMetricData(entry, SpreadMetric.PRESSURE) shouldBe true
         EnsembleSpreadExtractor.hasMetricData(entry, SpreadMetric.WIND) shouldBe false
+    }
+
+    @Test
+    fun `resolveMarkerDisplayValue uses active model rainfall in overlay mode instead of ensemble mean`() {
+        val t0 = 1_797_000_000_000L
+        val t1 = t0 + 3_600_000L
+        val series = SpreadDaySeries(
+            modelId = "ecmwf_ifs025",
+            memberCount = 51,
+            points = listOf(
+                SpreadChartPoint(t0, PercentileStats(0.0, 0.0, 0.0, 0.0, 0.2, 0.5, 51)),
+                SpreadChartPoint(t1, PercentileStats(0.4, 0.0, 0.0, 0.2, 0.8, 1.5, 51))
+            ),
+            primaryPoints = listOf(
+                PrimaryChartPoint(t0, 4.2),
+                PrimaryChartPoint(t1, 1.8)
+            ),
+            minY = 0.0,
+            maxY = 10.0
+        )
+
+        val overlayResolved = EnsembleSpreadExtractor.resolveMarkerDisplayValue(
+            series = series,
+            targetX = t0,
+            isOverlayMode = true
+        ).shouldNotBeNull()
+        overlayResolved.first shouldBe t0
+        overlayResolved.second shouldBe (4.2 plusOrMinus 1e-6)
+
+        val nativeResolved = EnsembleSpreadExtractor.resolveMarkerDisplayValue(
+            series = series,
+            targetX = t0,
+            isOverlayMode = false
+        ).shouldNotBeNull()
+        nativeResolved.first shouldBe t0
+        nativeResolved.second shouldBe (0.0 plusOrMinus 1e-6)
     }
 
     private fun epochMs(

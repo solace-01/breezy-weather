@@ -119,7 +119,8 @@ import org.breezyweather.sources.pagasa.PagasaService
 import org.breezyweather.personal.aqi.LiveAqiConfigSource
 import org.breezyweather.sources.personal.aqi.NasaGeosCfAqiService
 import org.breezyweather.sources.personal.ecmwfaifs.EcmwfAifsService
-import org.breezyweather.sources.personal.googleweather.GoogleWeatherPersonalService
+import org.breezyweather.sources.personal.googleweather.GoogleMetNetService
+import org.breezyweather.sources.personal.googleweather.GoogleWeatherNextService
 import org.breezyweather.sources.personal.openmeteoensemble.OpenMeteoEnsembleService
 import org.breezyweather.sources.personal.panahon.PanahonAtmoService
 // --- END PERSONAL FORK HOOKUP ---
@@ -217,7 +218,8 @@ class SourceManager @Inject constructor(
     wmoSevereWeatherService: WmoSevereWeatherService,
     // --- PERSONAL FORK HOOKUP ---
     ecmwfAifsService: EcmwfAifsService,
-    googleWeatherPersonalService: GoogleWeatherPersonalService,
+    googleMetNetService: GoogleMetNetService,
+    googleWeatherNextService: GoogleWeatherNextService,
     liveAqiConfigSource: LiveAqiConfigSource,
     nasaGeosCfAqiService: NasaGeosCfAqiService,
     openMeteoEnsembleService: OpenMeteoEnsembleService,
@@ -257,7 +259,8 @@ class SourceManager @Inject constructor(
         wmoSevereWeatherService,
         // --- PERSONAL FORK HOOKUP ---
         ecmwfAifsService,
-        googleWeatherPersonalService,
+        googleMetNetService,
+        googleWeatherNextService,
         nasaGeosCfAqiService,
         openMeteoEnsembleService,
         // --- END PERSONAL FORK HOOKUP ---
@@ -360,7 +363,18 @@ class SourceManager @Inject constructor(
         // --- END PERSONAL FORK HOOKUP ---
     }.toImmutableList()
 
-    fun getSource(id: String): Source? = sourceList.firstOrNull { it.id == id }
+    private fun resolvePersonalSourceId(id: String): String {
+        return if (id == "google_weather_personal") {
+            GoogleWeatherNextService.SOURCE_ID
+        } else {
+            id
+        }
+    }
+
+    fun getSource(id: String): Source? {
+        val resolved = resolvePersonalSourceId(id)
+        return sourceList.firstOrNull { it.id == resolved }
+    }
     fun getHttpSources(): ImmutableList<HttpSource> = sourceList
         .filterIsInstance<HttpSource>()
         .toImmutableList()
@@ -378,13 +392,19 @@ class SourceManager @Inject constructor(
         .filterIsInstance<FeatureSource>()
         .toImmutableList()
 
-    fun getFeatureSource(id: String): FeatureSource? = getFeatureSources().firstOrNull { it.id == id }
+    fun getFeatureSource(id: String): FeatureSource? {
+        val resolved = resolvePersonalSourceId(id)
+        return getFeatureSources().firstOrNull { it.id == resolved }
+    }
 
     fun getWeatherSources(): ImmutableList<WeatherSource> = sourceList
         .filterIsInstance<WeatherSource>()
         .toImmutableList()
 
-    fun getWeatherSource(id: String): WeatherSource? = getWeatherSources().firstOrNull { it.id == id }
+    fun getWeatherSource(id: String): WeatherSource? {
+        val resolved = resolvePersonalSourceId(id)
+        return getWeatherSources().firstOrNull { it.id == resolved }
+    }
 
     // Secondary weather
     fun getPollenIndexSource(id: String): PollenIndexSource? = sourceList

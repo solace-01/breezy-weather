@@ -4,6 +4,25 @@ import java.util.Calendar
 import java.util.TimeZone
 import kotlin.math.abs
 
+object CompareModelColorRegistry {
+    const val PALETTE_SIZE = 8
+
+    private val FIXED_COLOR_INDICES = mapOf(
+        "panahon_atmo" to 0,
+        "google_weathernext" to 1,
+        "ecmwf_aifs_personal" to 2,
+        "google_metnet" to 3,
+        "openmeteo_ecmwf_ifs" to 4,
+        "openmeteo_ensemble_personal" to 5,
+        "openmeteo" to 6,
+        "nasa_geos_cf_aqi" to 7
+    )
+
+    fun colorIndexFor(compareId: String): Int {
+        return FIXED_COLOR_INDICES[compareId] ?: ((compareId.hashCode() and 0x7fffffff) % PALETTE_SIZE)
+    }
+}
+
 /**
  * Pure JVM alignment, summary aggregation, and model-agreement calculator for multi-model
  * weather comparison. Handles arbitrary timezones, DST transitions, and half-hour offsets

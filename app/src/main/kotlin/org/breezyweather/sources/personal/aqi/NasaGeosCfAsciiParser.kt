@@ -39,7 +39,7 @@ object NasaGeosCfAsciiParser {
     private const val MOLAR_VOLUME_25C = 24.45
     private const val MW_O3 = 48.0
     private const val MW_NO2 = 46.01
-    private const val MW_SO2 = 64.06
+    private const val MW_SO2 = 64.04
     private const val MW_CO = 28.01
 
     private const val CURRENT_PREFERRED_TOLERANCE_MS = 6L * 3600_000L
@@ -312,7 +312,7 @@ object NasaGeosCfAsciiParser {
                 sO2 = so2?.microgramsPerCubicMeter,
                 nO2 = no2?.microgramsPerCubicMeter,
                 o3 = o3?.microgramsPerCubicMeter,
-                cO = co?.microgramsPerCubicMeter
+                cO = co?.div(1000.0)?.milligramsPerCubicMeter
             )
             if (airQuality.isValid) {
                 val timestampMs = gradsDayToAlignedHourEpochMs(gradsDay)

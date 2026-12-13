@@ -33,7 +33,12 @@ data class LiveAqiStationReading(
     val no2UgM3: Double? = null,
     val so2UgM3: Double? = null,
     val coMgM3: Double? = null,
-)
+) {
+    val isSuspectedZeroSensor: Boolean
+        get() = (pm25UgM3 != null && pm25UgM3 <= 0.0) &&
+            (pm10UgM3 == null || pm10UgM3 <= 0.0) &&
+            breezyAqi == 0
+}
 
 @Serializable
 data class LiveAqiSnapshot(
@@ -46,5 +51,5 @@ data class LiveAqiSnapshot(
     val providerErrors: Map<LiveAqiProvider, String> = emptyMap(),
 ) {
     val nearestStation: LiveAqiStationReading?
-        get() = stations.firstOrNull()
+        get() = stations.firstOrNull { !it.isSuspectedZeroSensor } ?: stations.firstOrNull()
 }

@@ -75,6 +75,7 @@ import org.breezyweather.common.utils.UnitUtils
 import org.breezyweather.domain.settings.SettingsManager
 // --- PERSONAL FORK HOOKUP ---
 import org.breezyweather.personal.ui.common.ModelIndicatorChip
+import org.breezyweather.personal.ui.common.rememberDeduplicatedMarkerListener
 import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadChartHost
 import org.breezyweather.personal.ui.uncertainty.SpreadMetric
 // --- END PERSONAL FORK HOOKUP ---
@@ -106,28 +107,13 @@ fun DetailsPrecipitation(
             }
         }.toImmutableMap()
     }
-    var activeQuantityItem: Pair<Date, Precipitation>? by remember {
-        mutableStateOf(null)
+    val activeQuantityItemState = remember {
+        mutableStateOf<Pair<Date, Precipitation>?>(null)
     }
-    val quantityMarkerVisibilityListener = remember {
-        object : CartesianMarkerVisibilityListener {
-            override fun onShown(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                activeQuantityItem = targets.firstOrNull()?.let { target ->
-                    mappedQuantityValues.getOrElse(target.x.toLong()) { null }?.let {
-                        Pair(target.x.toLong().toDate(), it)
-                    }
-                }
-            }
-
-            override fun onUpdated(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                onShown(marker, targets)
-            }
-
-            override fun onHidden(marker: CartesianMarker) {
-                activeQuantityItem = null
-            }
-        }
-    }
+    val quantityMarkerVisibilityListener = rememberDeduplicatedMarkerListener(
+        mappedValues = mappedQuantityValues,
+        activeItemState = activeQuantityItemState
+    )
 
     val mappedProbabilityValues = remember(hourlyList) {
         buildMap(hourlyList.size) {
@@ -137,26 +123,11 @@ fun DetailsPrecipitation(
             }
         }.toImmutableMap()
     }
-    var activeProbabilityItem: Pair<Date, Ratio>? by remember { mutableStateOf(null) }
-    val probabilityMarkerVisibilityListener = remember {
-        object : CartesianMarkerVisibilityListener {
-            override fun onShown(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                activeProbabilityItem = targets.firstOrNull()?.let { target ->
-                    mappedProbabilityValues.getOrElse(target.x.toLong()) { null }?.let {
-                        Pair(target.x.toLong().toDate(), it)
-                    }
-                }
-            }
-
-            override fun onUpdated(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                onShown(marker, targets)
-            }
-
-            override fun onHidden(marker: CartesianMarker) {
-                activeProbabilityItem = null
-            }
-        }
-    }
+    val activeProbabilityItemState = remember { mutableStateOf<Pair<Date, Ratio>?>(null) }
+    val probabilityMarkerVisibilityListener = rememberDeduplicatedMarkerListener(
+        mappedValues = mappedProbabilityValues,
+        activeItemState = activeProbabilityItemState
+    )
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -171,7 +142,7 @@ fun DetailsPrecipitation(
         }
         // --- END PERSONAL FORK HOOKUP ---
         item {
-            PrecipitationHeader(location, daily, activeQuantityItem)
+            PrecipitationHeader(location, daily, activeQuantityItemState.value)
         }
         item {
             Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))
@@ -214,7 +185,7 @@ fun DetailsPrecipitation(
                 Spacer(modifier = Modifier.height(dimensionResource(R.dimen.small_margin)))
             }
             item {
-                PrecipitationProbabilityHeader(location, daily, activeProbabilityItem)
+                PrecipitationProbabilityHeader(location, daily, activeProbabilityItemState.value)
             }
             item {
                 Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))

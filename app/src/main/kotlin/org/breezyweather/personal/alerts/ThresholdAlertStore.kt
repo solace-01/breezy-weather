@@ -90,14 +90,16 @@ class ThresholdAlertStore internal constructor(
     }
 
     private fun readConfigsLocked(): Map<String, LocationAlertConfig> {
-        val raw = preferences.getString(KEY_CONFIGS_JSON, null) ?: return emptyMap()
+        val raw = runCatching { preferences.getString(KEY_CONFIGS_JSON, null) }.getOrNull()
+            ?: return emptyMap()
         return runCatching {
             json.decodeFromString(configsSerializer, raw)
         }.getOrDefault(emptyMap())
     }
 
     private fun readCooldownsLocked(): Map<String, AlertCooldownRecord> {
-        val raw = preferences.getString(KEY_COOLDOWNS_JSON, null) ?: return emptyMap()
+        val raw = runCatching { preferences.getString(KEY_COOLDOWNS_JSON, null) }.getOrNull()
+            ?: return emptyMap()
         return runCatching {
             json.decodeFromString(cooldownsSerializer, raw)
         }.getOrDefault(emptyMap())
@@ -127,9 +129,9 @@ class ThresholdAlertStore internal constructor(
         }
 
         fun getEnabledCount(context: Context): Int {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val raw = prefs.getString(KEY_CONFIGS_JSON, null) ?: return 0
             return runCatching {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val raw = prefs.getString(KEY_CONFIGS_JSON, null) ?: return 0
                 json.decodeFromString(configsSerializer, raw).values.count { it.enabled }
             }.getOrDefault(0)
         }

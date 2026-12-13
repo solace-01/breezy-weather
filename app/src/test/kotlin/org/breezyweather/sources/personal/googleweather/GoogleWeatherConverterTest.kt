@@ -1,5 +1,7 @@
 package org.breezyweather.sources.personal.googleweather
 
+import android.content.Context
+import android.content.SharedPreferences
 import breezyweather.domain.weather.reference.AlertSeverity
 import breezyweather.domain.weather.reference.WeatherCode
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -8,6 +10,8 @@ import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import org.breezyweather.sources.personal.googleweather.json.GoogleCurrentConditionsResponse
 import org.breezyweather.sources.personal.googleweather.json.GoogleDailyForecastResponse
@@ -161,5 +165,44 @@ class GoogleWeatherConverterTest {
         GoogleWeatherConverter.mapWeatherCode("HAZE") shouldBe WeatherCode.HAZE
         GoogleWeatherConverter.mapWeatherCode("DRIZZLE") shouldBe WeatherCode.RAIN
         GoogleWeatherConverter.mapWeatherCode("ISOLATED_THUNDERSTORMS") shouldBe WeatherCode.THUNDERSTORM
+    }
+
+    @Test
+    fun `converts 0-12h hourly QPF into short-range minutely entries for MetNet Global fallback`() {
+        val hourlyResp = json.decodeFromString(
+            GoogleHourlyForecastResponse.serializer(),
+            readFixture("google_weather_hourly.json")
+        )
+        val shortRangeMinutely = GoogleWeatherConverter.convertHourlyToShortRangeMinutely(hourlyResp.forecastHours)
+        shortRangeMinutely shouldHaveSize 2
+        shortRangeMinutely[0].minuteInterval shouldBe 60
+        shortRangeMinutely[0].precipitationIntensity?.inMillimeters.shouldNotBeNull() shouldBe (1.4 plusOrMinus 0.05)
+        shortRangeMinutely[1].minuteInterval shouldBe 60
+        shortRangeMinutely[1].precipitationIntensity?.inMillimeters.shouldNotBeNull() shouldBe (6.5 plusOrMinus 0.05)
+    }
+
+    @Test
+    fun `shared config reads legacy google_weather_personal store so WeatherNext and MetNet share one key`() {
+        val storage = mutableMapOf<String, String?>("apikey" to "demo-key-123")
+        val editor = mockk<SharedPreferences.Editor>(relaxed = true)
+        every { editor.putString(any(), any()) } answers {
+            storage[firstArg()] = secondArg()
+            editor
+        }
+        val prefs = mockk<SharedPreferences>(relaxed = true)
+        every { prefs.getString(any(), any()) } answers {
+            storage[firstArg()] ?: secondArg()
+        }
+        every { prefs.edit() } returns editor
+
+        val context = mockk<Context>(relaxed = true)
+        every {
+            context.getSharedPreferences("source_${GoogleWeatherSharedConfig.SHARED_CONFIG_ID}_preferences", Context.MODE_PRIVATE)
+        } returns prefs
+
+        val sharedConfig = GoogleWeatherSharedConfig(context)
+        sharedConfig.getApiKeyOrDefault() shouldBe "demo-key-123"
+        sharedConfig.apikey = "updated-demo-key"
+        sharedConfig.getApiKeyOrDefault() shouldBe "updated-demo-key"
     }
 }

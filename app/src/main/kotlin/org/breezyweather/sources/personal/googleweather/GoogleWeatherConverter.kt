@@ -242,6 +242,23 @@ object GoogleWeatherConverter {
         }
     }
 
+    fun convertHourlyToShortRangeMinutely(hours: List<GoogleForecastHour>?): List<Minutely> {
+        if (hours.isNullOrEmpty()) return emptyList()
+        return hours
+            .take(12)
+            .mapNotNull { hour ->
+                val start = parseIsoDate(hour.interval?.startTime) ?: return@mapNotNull null
+                val precip = toPrecipitation(hour.precipitation, hour.iceThickness)?.total
+                    ?: return@mapNotNull null
+                Minutely(
+                    date = start,
+                    minuteInterval = 60,
+                    precipitationIntensity = precip
+                )
+            }
+            .sortedBy { it.date.time }
+    }
+
     fun convertAlerts(response: GooglePublicAlertsResponse?): List<Alert> {
         val raw = response?.weatherAlerts.orEmpty()
         if (raw.isEmpty()) return emptyList()

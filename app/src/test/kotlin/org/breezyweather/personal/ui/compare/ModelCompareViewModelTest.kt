@@ -55,7 +55,7 @@ class ModelCompareViewModelTest {
         CompareModelOption("ecmwf_aifs_personal", "ecmwf_aifs_personal", "ECMWF AIFS AI", isConfigured = true, supportsForecast = true, supportsAirQuality = false),
         CompareModelOption("panahon_atmo", "panahon_atmo", "PAGASA PANaHON", isConfigured = true, supportsForecast = true, supportsAirQuality = false),
         CompareModelOption("metno", "metno", "MET Norway", isConfigured = true, supportsForecast = true, supportsAirQuality = false),
-        CompareModelOption("google_weather_personal", "google_weather_personal", "Google Weather", isConfigured = true, supportsForecast = true, supportsAirQuality = false)
+        CompareModelOption("google_weathernext", "google_weathernext", "Google WeatherNext", isConfigured = true, supportsForecast = true, supportsAirQuality = false)
     )
 
     @Test
@@ -178,7 +178,7 @@ class ModelCompareViewModelTest {
         vm.uiState.value.bannerMessageRes.shouldBeNull()
 
         // 5th selection triggers banner without crashing
-        vm.toggleModel("google_weather_personal")
+        vm.toggleModel("google_weathernext")
         vm.uiState.value.selectedModelIds shouldHaveSize 4
         vm.uiState.value.bannerMessageRes shouldBe R.string.personal_compare_limit_max
 

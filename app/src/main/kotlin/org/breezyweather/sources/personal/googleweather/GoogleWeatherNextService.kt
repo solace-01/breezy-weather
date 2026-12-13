@@ -5,24 +5,17 @@ import breezyweather.domain.location.model.Location
 import breezyweather.domain.source.SourceContinent
 import breezyweather.domain.source.SourceFeature
 import breezyweather.domain.weather.wrappers.WeatherWrapper
-import dagger.hilt.android.qualifiers.ApplicationContext
 import io.reactivex.rxjava3.core.Observable
-import org.breezyweather.BuildConfig
-import org.breezyweather.R
 import org.breezyweather.common.extensions.code
 import org.breezyweather.common.extensions.currentLocale
-import org.breezyweather.common.preference.EditTextPreference
-import org.breezyweather.common.preference.ListPreference
 import org.breezyweather.common.preference.Preference
 import org.breezyweather.common.source.ConfigurableSource
 import org.breezyweather.common.source.HttpSource
 import org.breezyweather.common.source.WeatherSource
-import org.breezyweather.domain.settings.SourceConfigStore
 import org.breezyweather.sources.personal.ecmwfaifs.EcmwfAifsService
 import org.breezyweather.sources.personal.googleweather.json.GoogleCurrentConditionsResponse
 import org.breezyweather.sources.personal.googleweather.json.GoogleDailyForecastResponse
 import org.breezyweather.sources.personal.googleweather.json.GoogleForecastHour
-import org.breezyweather.sources.personal.googleweather.json.GoogleMinutelyForecastResponse
 import org.breezyweather.sources.personal.googleweather.json.GooglePublicAlertsResponse
 import retrofit2.HttpException
 import retrofit2.Retrofit
@@ -32,26 +25,24 @@ import javax.inject.Inject
 import javax.inject.Named
 
 /**
- * Google Maps Platform Weather API v1 source (WeatherNext / MetNet).
- * DeepMind Weather Lab is auth-gated (302 -> accounts.google.com), so we pair the official
- * Maps Weather API (supports free no-card Maps Demo Keys) with an optional keyless ECMWF AIFS
- * (`ecmwf_aifs025_single`) backup via Open-Meteo.
+ * Google WeatherNext source (`google_weathernext`) for Forecast, Current Conditions, and Alerts.
+ * Shares the saved Google Maps Weather Demo API key with [GoogleMetNetService] and optionally falls
+ * back to keyless ECMWF AIFS (`ecmwf_aifs025_single`) via Open-Meteo when no key is set.
  */
-class GoogleWeatherPersonalService @Inject constructor(
-    @ApplicationContext context: Context,
+class GoogleWeatherNextService @Inject constructor(
+    private val sharedConfig: GoogleWeatherSharedConfig,
     @Named("JsonClient") client: Retrofit.Builder,
     private val ecmwfAifsService: EcmwfAifsService,
 ) : HttpSource(), WeatherSource, ConfigurableSource {
 
-    override val id = "google_weather_personal"
-    override val name = "Google Weather (WeatherNext / MetNet)"
+    override val id = SOURCE_ID
+    override val name = "Google WeatherNext"
     override val continent = SourceContinent.WORLDWIDE
     override val privacyPolicyUrl = "https://policies.google.com/privacy"
 
     override val supportedFeatures = mapOf(
-        SourceFeature.FORECAST to "Google Weather (WeatherNext / MetNet) + ECMWF AIFS AI",
-        SourceFeature.CURRENT to "Google Weather (WeatherNext / MetNet) + ECMWF AIFS AI",
-        SourceFeature.MINUTELY to "Google Weather (MetNet)",
+        SourceFeature.FORECAST to "Google WeatherNext + ECMWF AIFS AI",
+        SourceFeature.CURRENT to "Google WeatherNext + ECMWF AIFS AI",
         SourceFeature.ALERT to "Google Weather (Public Alerts)"
     )
 
@@ -70,14 +61,13 @@ class GoogleWeatherPersonalService @Inject constructor(
             countryCode = "PH",
             forecastSource = id,
             currentSource = id,
-            minutelySource = id,
             alertSource = id
         )
     )
 
     private val api: GoogleWeatherPersonalApi by lazy {
         client
-            .baseUrl(GOOGLE_WEATHER_BASE_URL)
+            .baseUrl(GoogleWeatherSharedConfig.GOOGLE_WEATHER_BASE_URL)
             .build()
             .create(GoogleWeatherPersonalApi::class.java)
     }
@@ -87,9 +77,9 @@ class GoogleWeatherPersonalService @Inject constructor(
         location: Location,
         requestedFeatures: List<SourceFeature>,
     ): Observable<WeatherWrapper> {
-        val activeKey = getApiKeyOrDefault()
+        val activeKey = sharedConfig.getApiKeyOrDefault()
         if (activeKey.isBlank()) {
-            if (isAiFallbackEnabled()) {
+            if (sharedConfig.isAiFallbackEnabled()) {
                 return requestEcmwfAifsFallback(context, location, requestedFeatures)
             }
             val error = IllegalStateException("Google Weather API key is not configured")
@@ -147,24 +137,6 @@ class GoogleWeatherPersonalService @Inject constructor(
             Observable.just(GoogleDailyForecastResponse())
         }
 
-        val minutelyObs = if (SourceFeature.MINUTELY in requestedFeatures) {
-            api.getMinutelyForecast(
-                apiKey = activeKey,
-                latitude = location.latitude,
-                longitude = location.longitude,
-                languageCode = languageCode
-            ).onErrorResumeNext { err ->
-                // Minute nowcast is unavailable outside supported regions (e.g. PH returns 404/400).
-                val isUnsupportedRegion = err is HttpException && (err.code() == 404 || err.code() == 400)
-                if (!isUnsupportedRegion) {
-                    failedFeatures[SourceFeature.MINUTELY] = err
-                }
-                Observable.just(GoogleMinutelyForecastResponse())
-            }
-        } else {
-            Observable.just(GoogleMinutelyForecastResponse())
-        }
-
         val alertsObs = if (SourceFeature.ALERT in requestedFeatures) {
             api.getPublicAlerts(
                 apiKey = activeKey,
@@ -182,11 +154,10 @@ class GoogleWeatherPersonalService @Inject constructor(
             Observable.just(GooglePublicAlertsResponse())
         }
 
-        return Observable.zip(currentObs, hourlyObs, dailyObs, minutelyObs, alertsObs) {
+        return Observable.zip(currentObs, hourlyObs, dailyObs, alertsObs) {
                 currentResp,
                 hourlyItems,
                 dailyResp,
-                minutelyResp,
                 alertsResp,
             ->
             WeatherWrapper(
@@ -202,11 +173,6 @@ class GoogleWeatherPersonalService @Inject constructor(
                 },
                 current = if (SourceFeature.CURRENT in requestedFeatures) {
                     GoogleWeatherConverter.convertCurrent(currentResp)
-                } else {
-                    null
-                },
-                minutelyForecast = if (SourceFeature.MINUTELY in requestedFeatures) {
-                    GoogleWeatherConverter.convertMinutely(minutelyResp)
                 } else {
                     null
                 },
@@ -226,7 +192,7 @@ class GoogleWeatherPersonalService @Inject constructor(
                 (SourceFeature.CURRENT in googleFailed ||
                     googleWrapper.current == null)
 
-            if (!isAiFallbackEnabled() || (!needsForecastFallback && !needsCurrentFallback)) {
+            if (!sharedConfig.isAiFallbackEnabled() || (!needsForecastFallback && !needsCurrentFallback)) {
                 Observable.just(googleWrapper)
             } else {
                 val fallbackFeatures = buildList {
@@ -276,21 +242,17 @@ class GoogleWeatherPersonalService @Inject constructor(
         if (aifsFeatures.isEmpty()) {
             return Observable.just(
                 WeatherWrapper(
-                    minutelyForecast = if (SourceFeature.MINUTELY in requestedFeatures) emptyList() else null,
                     alertList = if (SourceFeature.ALERT in requestedFeatures) emptyList() else null
                 )
             )
         }
         return ecmwfAifsService.requestWeather(context, location, aifsFeatures)
             .map { wrapper ->
-                var updated = wrapper
-                if (SourceFeature.MINUTELY in requestedFeatures && updated.minutelyForecast == null) {
-                    updated = updated.copy(minutelyForecast = emptyList())
+                if (SourceFeature.ALERT in requestedFeatures && wrapper.alertList == null) {
+                    wrapper.copy(alertList = emptyList())
+                } else {
+                    wrapper
                 }
-                if (SourceFeature.ALERT in requestedFeatures && updated.alertList == null) {
-                    updated = updated.copy(alertList = emptyList())
-                }
-                updated
             }
     }
 
@@ -330,63 +292,21 @@ class GoogleWeatherPersonalService @Inject constructor(
         }
     }
 
-    // CONFIG
-    private val config = SourceConfigStore(context, id)
-
-    private var apikey: String
-        get() = config.getString("apikey", null)?.trim() ?: ""
-        set(value) {
-            config.edit().putString("apikey", value.trim()).apply()
-        }
-
-    private var aiFallbackMode: String
-        get() = config.getString(KEY_AI_FALLBACK, null) ?: FALLBACK_ECMWF_AIFS
-        set(value) {
-            config.edit().putString(KEY_AI_FALLBACK, value).apply()
-        }
-
-    private fun isAiFallbackEnabled(): Boolean = aiFallbackMode != FALLBACK_DISABLED
-
-    private fun getApiKeyOrDefault(): String {
-        return apikey.ifBlank { BuildConfig.GOOGLE_WEATHER_PERSONAL_KEY.trim() }
-    }
-
     override val isConfigured: Boolean
-        get() = getApiKeyOrDefault().isNotBlank() || isAiFallbackEnabled()
+        get() = sharedConfig.getApiKeyOrDefault().isNotBlank() || sharedConfig.isAiFallbackEnabled()
 
     override val isRestricted: Boolean
-        get() = getApiKeyOrDefault().isBlank() && !isAiFallbackEnabled()
+        get() = sharedConfig.getApiKeyOrDefault().isBlank() && !sharedConfig.isAiFallbackEnabled()
 
     override fun getPreferences(context: Context): List<Preference> {
         return listOf(
-            EditTextPreference(
-                titleId = R.string.personal_google_weather_api_key,
-                summary = { c, content ->
-                    if (content.trim().isEmpty()) {
-                        c.getString(R.string.personal_google_weather_demo_key_summary)
-                    } else {
-                        "••••••••"
-                    }
-                },
-                content = apikey,
-                placeholder = context.getString(R.string.personal_google_weather_demo_key_placeholder),
-                onValueChanged = { apikey = it }
-            ),
-            ListPreference(
-                titleId = R.string.personal_google_weather_ai_backup,
-                valueArrayId = R.array.personal_google_weather_ai_backup_values,
-                nameArrayId = R.array.personal_google_weather_ai_backup_names,
-                selectedKey = aiFallbackMode,
-                onValueChanged = { aiFallbackMode = it }
-            )
+            sharedConfig.buildApiKeyPreference(context),
+            sharedConfig.buildAiFallbackPreference()
         )
     }
 
     companion object {
-        private const val GOOGLE_WEATHER_BASE_URL = "https://weather.googleapis.com/v1/"
-        private const val KEY_AI_FALLBACK = "ai_fallback_mode"
-        private const val FALLBACK_ECMWF_AIFS = "ecmwf_aifs"
-        private const val FALLBACK_DISABLED = "disabled"
+        const val SOURCE_ID = "google_weathernext"
         private const val MAX_HOURLY_HOURS = 120
         private const val HOURLY_PAGE_SIZE = 24
         private const val MAX_HOURLY_PAGES = 5

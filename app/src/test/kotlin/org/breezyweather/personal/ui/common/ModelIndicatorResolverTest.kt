@@ -10,7 +10,8 @@ class ModelIndicatorResolverTest {
 
     private val sourceNames = mapOf(
         "panahon_atmo" to "PAGASA PANaHON (Atmo AI)",
-        "google_weather_personal" to "Google Weather (WeatherNext / MetNet)",
+        "google_weathernext" to "Google WeatherNext",
+        "google_metnet" to "Google MetNet Global",
         "nasa_geos_cf_aqi" to "NASA GEOS-CF v2",
         "openmeteo" to "Open-Meteo",
         "openmeteo_ensemble_personal" to "Open-Meteo Ensemble"
@@ -35,7 +36,7 @@ class ModelIndicatorResolverTest {
             val spec = ModelIndicatorResolver.resolve(
                 screen = screen,
                 forecastSourceId = "panahon_atmo",
-                minutelySourceId = "google_weather_personal",
+                minutelySourceId = "google_metnet",
                 airQualitySourceId = "nasa_geos_cf_aqi",
                 resolveSourceName = resolver
             )
@@ -50,15 +51,15 @@ class ModelIndicatorResolverTest {
         val spec = ModelIndicatorResolver.resolve(
             screen = DetailScreen.TAG_PRECIPITATION,
             forecastSourceId = "openmeteo",
-            minutelySourceId = "google_weather_personal",
+            minutelySourceId = "google_metnet",
             airQualitySourceId = null,
             resolveSourceName = resolver
         )
         val dual = spec.shouldBeInstanceOf<ModelIndicatorSpec.ForecastAndNowcast>()
         dual.forecastName shouldBe "Open-Meteo"
-        dual.nowcastName shouldBe "Google Weather (WeatherNext / MetNet)"
+        dual.nowcastName shouldBe "Google MetNet Global"
         dual.formatDefault() shouldBe
-            "Forecast: Open-Meteo • Nowcast: Google Weather (WeatherNext / MetNet)"
+            "Forecast: Open-Meteo • Nowcast: Google MetNet Global"
     }
 
     @Test

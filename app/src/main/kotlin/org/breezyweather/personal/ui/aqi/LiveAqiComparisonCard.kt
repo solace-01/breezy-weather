@@ -66,7 +66,6 @@ import org.breezyweather.domain.weather.model.getColor
 import org.breezyweather.domain.weather.model.getConcentration
 import org.breezyweather.domain.weather.model.getIndex
 import org.breezyweather.domain.weather.model.getName
-import org.breezyweather.personal.alerts.UsAqiCalculator
 import org.breezyweather.personal.aqi.LiveAqiConfigSource
 import org.breezyweather.personal.aqi.LiveAqiEntryPoint
 import org.breezyweather.personal.aqi.LiveAqiSnapshot
@@ -90,6 +89,7 @@ private data class ForecastAqiSummary(
     val colorArgb: Int?,
     val levelName: String?,
     val pm25UgM3: Double?,
+    val dominantDriverLabel: String? = null,
 )
 
 @Composable
@@ -164,12 +164,35 @@ fun LiveAqiComparisonSection(
             ?.airQuality
             ?: defaultAirQuality?.takeIf { it.isValid }
         val aqi = nearestForecast?.getIndex()
+        val driverPollutant = nearestForecast?.let { aq ->
+            listOf(
+                PollutantIndex.PM25,
+                PollutantIndex.PM10,
+                PollutantIndex.O3,
+                PollutantIndex.NO2
+            ).maxByOrNull { aq.getIndex(it) ?: -1 }
+        }
+        val dominantDriverLabel = if (
+            driverPollutant != null &&
+            driverPollutant != PollutantIndex.PM25 &&
+            nearestForecast.getIndex(driverPollutant) == aqi
+        ) {
+            val conc = nearestForecast.getConcentration(driverPollutant)
+            if (conc != null) {
+                "${context.getString(driverPollutant.shortName)} ${conc.format(decimals = 1, locale = context.currentLocale)} µg/m³"
+            } else {
+                context.getString(driverPollutant.shortName)
+            }
+        } else {
+            null
+        }
         ForecastAqiSummary(
             sourceName = sourceName,
             aqi = aqi,
             colorArgb = nearestForecast?.getColor(context)?.takeIf { aqi != null },
             levelName = nearestForecast?.getName(context),
-            pm25UgM3 = nearestForecast?.getConcentration(PollutantIndex.PM25)
+            pm25UgM3 = nearestForecast?.getConcentration(PollutantIndex.PM25),
+            dominantDriverLabel = dominantDriverLabel
         )
     }
 
@@ -482,6 +505,18 @@ private fun ComparisonHeaderRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            if (!forecastSummary.dominantDriverLabel.isNullOrBlank()) {
+                Text(
+                    text = stringResource(
+                        R.string.personal_live_aqi_driver_tag,
+                        forecastSummary.dominantDriverLabel
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         // Actual live station column
@@ -558,12 +593,14 @@ private fun ComparisonHeaderRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 val subMetrics = buildList {
-                    nearestStation.pm25UgM3?.let {
-                        add(stringResource(R.string.personal_live_aqi_pm25_tag, it))
+                    if (nearestStation.isSuspectedZeroSensor) {
+                        add(stringResource(R.string.personal_live_aqi_zero_sensor_tag))
+                    } else {
+                        nearestStation.pm25UgM3?.let {
+                            add(stringResource(R.string.personal_live_aqi_pm25_tag, it))
+                        }
                     }
-                    nearestStation.usEpaAqi?.let {
-                        add(stringResource(R.string.personal_live_aqi_us_aqi_tag, it))
-                    }
+                    add(stringResource(R.string.personal_live_aqi_same_scale_tag, nearestStation.breezyAqi))
                 }
                 if (subMetrics.isNotEmpty()) {
                     Text(
@@ -682,11 +719,13 @@ private fun ExpandableNearbyStations(
                         val subParts = buildList {
                             add(String.format(Locale.US, "%.1f km", station.distanceKm))
                             formatObservedTime(context, station.observedAtEpochMs, location)?.let { add(it) }
-                            UsAqiCalculator.fromLiveStation(station)?.let { usAqi ->
-                                add(stringResource(R.string.personal_live_aqi_us_aqi_tag, usAqi))
-                            }
-                            station.pm25UgM3?.let {
-                                add(stringResource(R.string.personal_live_aqi_pm25_tag, it))
+                            add(stringResource(R.string.personal_live_aqi_same_scale_tag, station.breezyAqi))
+                            if (station.isSuspectedZeroSensor) {
+                                add(stringResource(R.string.personal_live_aqi_zero_sensor_tag))
+                            } else {
+                                station.pm25UgM3?.let {
+                                    add(stringResource(R.string.personal_live_aqi_pm25_tag, it))
+                                }
                             }
                         }
                         Text(

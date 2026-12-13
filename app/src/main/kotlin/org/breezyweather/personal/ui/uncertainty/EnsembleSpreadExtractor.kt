@@ -2,6 +2,7 @@ package org.breezyweather.personal.ui.uncertainty
 
 import org.breezyweather.personal.ensemble.EnsembleForecastCacheEntry
 import org.breezyweather.personal.ensemble.PercentileStats
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -219,5 +220,26 @@ object EnsembleSpreadExtractor {
             p90 = p90,
             memberCount = stats.memberCount
         )
+    }
+
+    fun resolveMarkerDisplayValue(
+        series: SpreadDaySeries,
+        targetX: Long,
+        isOverlayMode: Boolean,
+        toleranceMs: Long = 90L * 60_000L,
+    ): Pair<Long, Double>? {
+        if (isOverlayMode) {
+            val primaryPt = series.primaryPoints
+                .minByOrNull { abs(it.timestampEpochMs - targetX) }
+                ?.takeIf { abs(it.timestampEpochMs - targetX) <= toleranceMs }
+            if (primaryPt != null) {
+                return primaryPt.timestampEpochMs to primaryPt.value
+            }
+        }
+        val spreadPt = series.points
+            .minByOrNull { abs(it.timestampEpochMs - targetX) }
+            ?.takeIf { abs(it.timestampEpochMs - targetX) <= toleranceMs }
+            ?: return null
+        return spreadPt.timestampEpochMs to spreadPt.stats.mean
     }
 }

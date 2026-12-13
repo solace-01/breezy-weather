@@ -330,4 +330,54 @@ class LiveAqiParsingAndSelectionTest {
         stationReading.stationName shouldBe "Sto. Tomas Municipal Hall"
         stationReading.usEpaAqi shouldBe 52
     }
+
+    @Test
+    fun `deprioritizes suspected zero-reading outdoor sensors when valid nearby stations exist`() {
+        val nowMs = 1_765_432_100_000L
+        val zeroSensor = LiveAqiStationReading(
+            provider = LiveAqiProvider.AIRGRADIENT,
+            stationId = "pinya-0",
+            stationName = "Pinya Farm",
+            latitude = 14.12,
+            longitude = 121.14,
+            distanceKm = 2.0,
+            observedAtEpochMs = nowMs,
+            breezyAqi = 0,
+            pm25UgM3 = 0.0
+        )
+        val validSensor = LiveAqiStationReading(
+            provider = LiveAqiProvider.AIRGRADIENT,
+            stationId = "dlsu-laguna",
+            stationName = "DLSU Laguna",
+            latitude = 14.26,
+            longitude = 121.04,
+            distanceKm = 18.0,
+            observedAtEpochMs = nowMs,
+            breezyAqi = 9,
+            pm25UgM3 = 2.2
+        )
+
+        val (_, ordered) = AqiGeoAndScaleUtils.selectNearestStations(
+            candidates = listOf(zeroSensor, validSensor),
+            primaryRadiusKm = 50,
+            fallbackRadiusKm = 100,
+            nowEpochMs = nowMs
+        )
+        ordered shouldHaveSize 2
+        ordered[0].stationId shouldBe "dlsu-laguna"
+        ordered[1].stationId shouldBe "pinya-0"
+        ordered[1].isSuspectedZeroSensor shouldBe true
+
+        val snapshot = LiveAqiSnapshot(
+            locationKey = "test",
+            fetchedAtEpochMs = nowMs,
+            usedRadiusKm = 50,
+            stations = listOf(zeroSensor, validSensor),
+            queriedProviders = listOf(LiveAqiProvider.AIRGRADIENT)
+        )
+        snapshot.nearestStation?.stationId shouldBe "dlsu-laguna"
+
+        val onlyZeroSnapshot = snapshot.copy(stations = listOf(zeroSensor))
+        onlyZeroSnapshot.nearestStation?.stationId shouldBe "pinya-0"
+    }
 }

@@ -227,6 +227,57 @@ class ModelCompareAlignmentTest {
         calls.get() shouldBe 3
     }
 
+    @Test
+    fun `locks model color indices deterministically across precipitation sub-modes`() {
+        val tz = TimeZone.getTimeZone("Asia/Manila")
+        val nowMs = epochMs(tz, 2026, Calendar.DECEMBER, 11, 10, 0)
+        val atmoOpt = CompareModelOption("panahon_atmo", "panahon_atmo", "Atmo AI", true, true, false)
+        val ifsOpt = CompareModelOption("openmeteo_ecmwf_ifs", "openmeteo", "ECMWF IFS", true, true, false)
+
+        val atmoForecast = CachedModelForecast(
+            compareId = "panahon_atmo",
+            fetchedAtEpochMs = nowMs,
+            points = listOf(
+                RawModelHourlyPoint(nowMs, precipitationMm = 2.0, precipitationProbPct = null),
+                RawModelHourlyPoint(nowMs + ModelCompareAlignment.HOUR_MS, precipitationMm = 4.0, precipitationProbPct = null)
+            )
+        )
+        val ifsForecast = CachedModelForecast(
+            compareId = "openmeteo_ecmwf_ifs",
+            fetchedAtEpochMs = nowMs,
+            points = listOf(
+                RawModelHourlyPoint(nowMs, precipitationMm = 1.0, precipitationProbPct = 60.0),
+                RawModelHourlyPoint(nowMs + ModelCompareAlignment.HOUR_MS, precipitationMm = 3.0, precipitationProbPct = 80.0)
+            )
+        )
+
+        val models = listOf(
+            Triple(atmoOpt, CompareModelColorRegistry.colorIndexFor(atmoOpt.compareId), atmoForecast),
+            Triple(ifsOpt, CompareModelColorRegistry.colorIndexFor(ifsOpt.compareId), ifsForecast)
+        )
+        val amountSnap = ModelCompareAlignment.buildComparisonSnapshot(
+            models = models,
+            metric = CompareMetric.PRECIPITATION,
+            precipSubMode = PrecipSubMode.AMOUNT_MM,
+            horizon = CompareHorizon.HOURS_24,
+            nowEpochMs = nowMs,
+            timeZone = tz
+        )
+        val probSnap = ModelCompareAlignment.buildComparisonSnapshot(
+            models = models,
+            metric = CompareMetric.PRECIPITATION,
+            precipSubMode = PrecipSubMode.PROBABILITY_PCT,
+            horizon = CompareHorizon.HOURS_24,
+            nowEpochMs = nowMs,
+            timeZone = tz
+        )
+
+        amountSnap.alignedSeries[0].colorIndex shouldBe probSnap.alignedSeries[0].colorIndex
+        amountSnap.alignedSeries[1].colorIndex shouldBe probSnap.alignedSeries[1].colorIndex
+        (amountSnap.alignedSeries[0].colorIndex != amountSnap.alignedSeries[1].colorIndex) shouldBe true
+        probSnap.alignedSeries[0].hourlyValues.isEmpty() shouldBe true
+    }
+
     private fun epochMs(
         tz: TimeZone,
         year: Int,

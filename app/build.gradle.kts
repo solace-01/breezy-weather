@@ -51,6 +51,38 @@ configure<ApplicationExtension> {
         }
     }
 
+    // --- PERSONAL FORK HOOKUP ---
+    val keystoreProperties = Properties()
+    val keystorePropsFile = project.rootProject.file("keystore.properties")
+    if (keystorePropsFile.canRead()) {
+        keystoreProperties.load(keystorePropsFile.inputStream())
+    }
+    val personalStoreFileProp = keystoreProperties.getProperty("storeFile")?.trim().orEmpty()
+    val personalStorePassProp = keystoreProperties.getProperty("storePassword")?.trim().orEmpty()
+    val personalKeyAliasProp = keystoreProperties.getProperty("keyAlias")?.trim().orEmpty()
+    val personalKeyPassProp = keystoreProperties.getProperty("keyPassword")?.trim().orEmpty()
+    val personalKeystoreFile = if (personalStoreFileProp.isNotEmpty()) {
+        project.file(personalStoreFileProp).takeIf { it.isFile }
+            ?: project.rootProject.file(personalStoreFileProp).takeIf { it.isFile }
+    } else {
+        null
+    }
+    if (personalKeystoreFile != null &&
+        personalStorePassProp.isNotEmpty() &&
+        personalKeyAliasProp.isNotEmpty() &&
+        personalKeyPassProp.isNotEmpty()
+    ) {
+        signingConfigs {
+            create("personalRelease") {
+                storeFile = personalKeystoreFile
+                storePassword = personalStorePassProp
+                keyAlias = personalKeyAliasProp
+                keyPassword = personalKeyPassProp
+            }
+        }
+    }
+    // --- END PERSONAL FORK HOOKUP ---
+
     buildTypes {
         named("debug") {
             applicationIdSuffix = ".debug"
@@ -62,6 +94,11 @@ configure<ApplicationExtension> {
             isDebuggable = false
             isCrunchPngs = false // No need to do that, we already optimized them
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // --- PERSONAL FORK HOOKUP ---
+            signingConfigs.findByName("personalRelease")?.let {
+                signingConfig = it
+            }
+            // --- END PERSONAL FORK HOOKUP ---
         }
     }
 

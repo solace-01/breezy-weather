@@ -170,6 +170,7 @@ object AqiGeoAndScaleUtils {
             }
             .sortedWith(
                 compareBy<LiveAqiStationReading>(
+                    { it.isSuspectedZeroSensor },
                     { it.distanceKm },
                     { -(it.observedAtEpochMs ?: 0L) },
                     { providerPriority(it.provider) }

@@ -230,6 +230,10 @@ fun SmoothAirQualityHeaderAndChart(
         }
     }
 
+    val onActiveTimestampChanged = remember(activeTimestampState) {
+        { ts: Long? -> activeTimestampState.value = ts }
+    }
+
     Column(modifier = modifier.fillMaxWidth()) {
         SmoothAirQualityReadoutHeader(
             location = location,
@@ -246,7 +250,7 @@ fun SmoothAirQualityHeaderAndChart(
                 selectedPollutant = selectedPollutant,
                 series = activeSeries,
                 daily = daily,
-                onActiveTimestampChanged = { activeTimestampState.value = it }
+                onActiveTimestampChanged = onActiveTimestampChanged
             )
         } else {
             UnavailableChart(activeSeries?.xValues?.size ?: 0)
@@ -388,8 +392,14 @@ private fun SmoothAirQualityVicoChart(
     val onTimestampCallback by rememberUpdatedState(onActiveTimestampChanged)
     val markerVisibilityListener = remember {
         object : CartesianMarkerVisibilityListener {
+            private var lastTimestampMs: Long? = Long.MIN_VALUE
+
             override fun onShown(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                onTimestampCallback(targets.firstOrNull()?.x?.toLong())
+                val ts = targets.firstOrNull()?.x?.toLong()
+                if (ts != lastTimestampMs) {
+                    lastTimestampMs = ts
+                    onTimestampCallback(ts)
+                }
             }
 
             override fun onUpdated(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
@@ -397,7 +407,10 @@ private fun SmoothAirQualityVicoChart(
             }
 
             override fun onHidden(marker: CartesianMarker) {
-                onTimestampCallback(null)
+                if (lastTimestampMs != Long.MIN_VALUE) {
+                    lastTimestampMs = Long.MIN_VALUE
+                    onTimestampCallback(null)
+                }
             }
         }
     }
@@ -513,13 +526,22 @@ private fun SmoothAirQualityVicoChart(
         }
     )
 
-    val horizontalWarningLine = HorizontalLine(
-        y = { series.warningThreshold },
-        verticalLabelPosition = Position.Vertical.Bottom,
-        line = rememberLineComponent(fill = Fill(lineColor)),
-        labelComponent = rememberTextComponent(style = TextStyle(color = labelColor)),
-        label = { warningLabel }
-    )
+    val warningLineComponent = rememberLineComponent(fill = Fill(lineColor))
+    val warningLabelComponent = rememberTextComponent(style = TextStyle(color = labelColor))
+    val horizontalWarningLine = remember(
+        series.warningThreshold,
+        warningLineComponent,
+        warningLabelComponent,
+        warningLabel
+    ) {
+        HorizontalLine(
+            y = { series.warningThreshold },
+            verticalLabelPosition = Position.Vertical.Bottom,
+            line = warningLineComponent,
+            labelComponent = warningLabelComponent,
+            label = { warningLabel }
+        )
+    }
     val decorations = remember(isTrendHorizontalLinesEnabled, horizontalWarningLine) {
         if (isTrendHorizontalLinesEnabled) listOf(horizontalWarningLine) else emptyList()
     }
