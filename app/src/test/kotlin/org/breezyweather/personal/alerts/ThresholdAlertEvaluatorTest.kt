@@ -526,4 +526,46 @@ class ThresholdAlertEvaluatorTest {
         ThresholdAlertEvaluator.formatNotificationBody(currentUvTrigger, "12:00 PM") shouldBe
             "Sto. Tomas (Open-Meteo): Very high UV right now (UV 9.5)"
     }
+
+    @Test
+    fun `contiguous window, matchedRuleText, BigTextStyle copy, and computeNext12hPeaks work cleanly`() {
+        val nowMs = manilaEpoch(hour = 12, minute = 0)
+        val h3 = nowMs + 3L * hourMs
+        val h4 = nowMs + 4L * hourMs
+        val h5 = nowMs + 5L * hourMs
+
+        val input = ThresholdEvaluationInput(
+            locationId = "loc1",
+            locationName = "Santo Tomas",
+            forecastModelName = "PAGASA PANaHON (Atmo AI)",
+            aqiModelName = "NASA GEOS-CF v2",
+            timeZoneId = manilaTz.id,
+            nowEpochMs = nowMs,
+            currentUvIndex = 6.5,
+            liveNearbyUsAqi = 88,
+            hourlyPoints = listOf(
+                HourlyAlertPoint(h3, precipitationProbPct = 75.0, precipitationIntensityMmH = 6.0, uvIndex = 7.0, usAqi = 55),
+                HourlyAlertPoint(h4, precipitationProbPct = 85.0, precipitationIntensityMmH = 12.4, uvIndex = 5.0, usAqi = 60),
+                HourlyAlertPoint(h5, precipitationProbPct = 70.0, precipitationIntensityMmH = 5.5, uvIndex = 3.0, usAqi = 50)
+            )
+        )
+
+        val peaks = ThresholdAlertEvaluator.computeNext12hPeaks(input)
+        peaks.hasWeatherData shouldBe true
+        peaks.maxRainMmH shouldBe 12.4
+        peaks.maxRainProbPct shouldBe 85
+        peaks.maxUv shouldBe 7.0
+        peaks.maxUsAqi shouldBe 88
+
+        val triggers = ThresholdAlertEvaluator.evaluate(input, baseConfig("loc1")) { null }
+        val rain = triggers.single()
+        rain.windowStartEpochMs shouldBe h3
+        rain.windowEndEpochMs shouldBe h5
+        rain.matchedRuleText shouldBe "Threshold: ≥ 5.0 mm/h within 12h"
+
+        ThresholdAlertEvaluator.formatCollapsedSummary(rain, "4:00 PM") shouldBe
+            "Heavy rain (12.4 mm/h · 85%) around 4:00 PM"
+        ThresholdAlertEvaluator.formatExpandedBody(rain, "3:00 PM – 5:00 PM") shouldBe
+            "Peak: 12.4 mm/h · 85% (3:00 PM – 5:00 PM)\nSource: PAGASA PANaHON (Atmo AI)\nThreshold: ≥ 5.0 mm/h within 12h"
+    }
 }

@@ -234,6 +234,62 @@ class EnsembleSpreadExtractorTest {
         nativeResolved.second shouldBe (0.0 plusOrMinus 1e-6)
     }
 
+    @Test
+    fun `computeSmartPrecipUpperAndStep scales small rain cleanly and detects all-zero spread`() {
+        EnsembleSpreadExtractor.computeSmartPrecipUpperAndStep(0.0) shouldBe (3.0 to 1.0)
+        EnsembleSpreadExtractor.computeSmartPrecipUpperAndStep(1.5) shouldBe (3.0 to 1.0)
+        EnsembleSpreadExtractor.computeSmartPrecipUpperAndStep(3.0) shouldBe (4.0 to 1.0)
+        EnsembleSpreadExtractor.computeSmartPrecipUpperAndStep(6.0) shouldBe (8.0 to 2.0)
+        EnsembleSpreadExtractor.computeSmartPrecipUpperAndStep(14.0) shouldBe (20.0 to 5.0)
+
+        val tz = TimeZone.getTimeZone("Asia/Manila")
+        val dayStartMs = epochMs(tz, 2026, Calendar.DECEMBER, 11, 0, 0)
+        val dayEndMs = epochMs(tz, 2026, Calendar.DECEMBER, 12, 0, 0)
+
+        val dryEntry = EnsembleForecastCacheEntry(
+            locationKey = "14.11_121.14",
+            modelId = "ecmwf_ifs025",
+            fetchedAtEpochMs = dayStartMs,
+            memberCount = 51,
+            hourly = (0..5).map { idx ->
+                EnsembleHourlyPoint(
+                    timestampEpochMs = dayStartMs + idx * 3_600_000L,
+                    precipitationMm = PercentileStats(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 51)
+                )
+            }
+        )
+        val drySeries = EnsembleSpreadExtractor.extractForDay(
+            entry = dryEntry,
+            metric = SpreadMetric.PRECIPITATION,
+            dayStartMs = dayStartMs,
+            dayEndMs = dayEndMs,
+            minPositiveMaxY = 3.0,
+            yStep = 1.0
+        ).shouldNotBeNull()
+        drySeries.isAllZeroSpread shouldBe true
+        drySeries.maxY shouldBe 3.0
+
+        val wetEntry = dryEntry.copy(
+            hourly = dryEntry.hourly.mapIndexed { idx, pt ->
+                if (idx == 2) {
+                    pt.copy(precipitationMm = PercentileStats(0.6, 0.0, 0.1, 0.3, 0.9, 1.4, 51))
+                } else {
+                    pt
+                }
+            }
+        )
+        val wetSeries = EnsembleSpreadExtractor.extractForDay(
+            entry = wetEntry,
+            metric = SpreadMetric.PRECIPITATION,
+            dayStartMs = dayStartMs,
+            dayEndMs = dayEndMs,
+            minPositiveMaxY = 3.0,
+            yStep = 1.0
+        ).shouldNotBeNull()
+        wetSeries.isAllZeroSpread shouldBe false
+        wetSeries.maxY shouldBe 3.0
+    }
+
     private fun epochMs(
         tz: TimeZone,
         year: Int,

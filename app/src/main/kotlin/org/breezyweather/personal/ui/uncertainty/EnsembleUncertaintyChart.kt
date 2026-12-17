@@ -28,11 +28,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,7 +37,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
@@ -63,14 +59,11 @@ import com.patrykandpatrick.vico.compose.cartesian.axis.rememberAxisLineComponen
 import com.patrykandpatrick.vico.compose.cartesian.axis.rememberAxisTickComponent
 import com.patrykandpatrick.vico.compose.cartesian.data.CartesianChartModelProducer
 import com.patrykandpatrick.vico.compose.cartesian.data.CartesianLayerRangeProvider
-import com.patrykandpatrick.vico.compose.cartesian.data.CartesianValueFormatter
 import com.patrykandpatrick.vico.compose.cartesian.data.lineModel
 import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLine
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
-import com.patrykandpatrick.vico.compose.cartesian.marker.CartesianMarker
 import com.patrykandpatrick.vico.compose.cartesian.marker.CartesianMarkerController
-import com.patrykandpatrick.vico.compose.cartesian.marker.CartesianMarkerVisibilityListener
 import com.patrykandpatrick.vico.compose.cartesian.marker.DefaultCartesianMarker
 import com.patrykandpatrick.vico.compose.cartesian.marker.rememberDefaultCartesianMarker
 import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
@@ -95,6 +88,11 @@ import org.breezyweather.common.extensions.windowHeightInDp
 import org.breezyweather.domain.settings.SettingsManager
 import org.breezyweather.personal.ensemble.EnsembleModelLabels
 import org.breezyweather.personal.ensemble.EnsembleSpreadSource
+import org.breezyweather.personal.ui.common.ChartScrubHolder
+import org.breezyweather.personal.ui.common.rememberCachedCartesianValueFormatter
+import org.breezyweather.personal.ui.common.rememberChartScrubHolder
+import org.breezyweather.personal.ui.common.rememberIndexedMarkerListener
+import org.breezyweather.personal.ui.common.snapTimestampToIndex
 import org.breezyweather.ui.common.charts.compose.TimeHorizontalAxisItemPlacer
 import org.breezyweather.ui.theme.ThemeManager
 import org.breezyweather.unit.formatting.UnitWidth
@@ -293,12 +291,47 @@ fun EnsembleSpreadChartHost(
                     }
                 }
 
+                val precipScale = remember(
+                    state.entry,
+                    startingDate.time,
+                    endingDate.time,
+                    metric,
+                    hourlyList,
+                    precipitationUnit
+                ) {
+                    if (metric == SpreadMetric.PRECIPITATION) {
+                        val dayStart = startingDate.time
+                        val dayEnd = endingDate.time
+                        val maxEnsembleMm = state.entry.hourly
+                            .asSequence()
+                            .filter { it.timestampEpochMs in dayStart..dayEnd }
+                            .mapNotNull { it.precipitationMm?.p90 }
+                            .filter { it.isFinite() }
+                            .maxOrNull() ?: 0.0
+                        val maxPrimaryMm = hourlyList
+                            .asSequence()
+                            .filter { it.date.time in dayStart..dayEnd }
+                            .mapNotNull { it.precipitation?.total?.inMillimeters }
+                            .filter { it.isFinite() }
+                            .maxOrNull() ?: 0.0
+                        val (_, stepMm) = EnsembleSpreadExtractor.computeSmartPrecipUpperAndStep(
+                            max(maxEnsembleMm, maxPrimaryMm)
+                        )
+                        val minUpperInUnit = 3.0.millimeters.toDouble(precipitationUnit).coerceAtLeast(0.1)
+                        val stepInUnit = stepMm.millimeters.toDouble(precipitationUnit).coerceAtLeast(0.1)
+                        minUpperInUnit to stepInUnit
+                    } else {
+                        null
+                    }
+                }
+
                 val spreadSeries = remember(
                     state.entry,
                     startingDate.time,
                     endingDate.time,
                     metric,
                     primaryPoints,
+                    precipScale,
                     temperatureUnit,
                     precipitationUnit,
                     speedUnit,
@@ -327,8 +360,8 @@ fun EnsembleSpreadChartHost(
                             dayStartMs = startingDate.time,
                             dayEndMs = endingDate.time,
                             valueConverter = { it.millimeters.toDouble(precipitationUnit) },
-                            minPositiveMaxY = breezylikePrecipMinMaxY(precipitationUnit),
-                            yStep = yStep,
+                            minPositiveMaxY = precipScale?.first ?: 3.0.millimeters.toDouble(precipitationUnit),
+                            yStep = precipScale?.second ?: yStep,
                             primaryPoints = primaryPoints
                         )
                         SpreadMetric.WIND -> EnsembleSpreadExtractor.extractForDay(
@@ -376,7 +409,7 @@ fun EnsembleSpreadChartHost(
                     Spacer(modifier = Modifier.height(dimensionResource(R.dimen.small_margin)))
                     standardChart()
                 } else {
-                    val yStep = metricStep(
+                    val yStep = precipScale?.second ?: metricStep(
                         metric = metric,
                         temperatureUnit = temperatureUnit,
                         precipitationUnit = precipitationUnit,
@@ -440,52 +473,46 @@ private fun EnsembleUncertaintyChartContent(
 
     val spreadAccentColor = when (metric) {
         SpreadMetric.TEMPERATURE -> if (isLightTheme) Color(0xFFE06D3B) else Color(0xFFFF9E6D)
-        SpreadMetric.PRECIPITATION -> if (isLightTheme) Color(0xFF2B7BBB) else Color(0xFF64B5F6)
+        SpreadMetric.PRECIPITATION -> if (isLightTheme) Color(0xFF0288D1) else Color(0xFF4FC3F7)
         SpreadMetric.WIND -> MaterialTheme.colorScheme.tertiary
         SpreadMetric.HUMIDITY -> if (isLightTheme) Color(0xFF00897B) else Color(0xFF4DB6AC)
         SpreadMetric.PRESSURE -> if (isLightTheme) Color(0xFF7E57C2) else Color(0xFFB39DDB)
     }
-    val outerRibbonColor = spreadAccentColor.copy(alpha = if (isLightTheme) 0.16f else 0.24f)
-    val innerRibbonColor = spreadAccentColor.copy(alpha = if (isLightTheme) 0.34f else 0.42f)
-    val secondaryLineColor = if (isOverlayMode) {
-        spreadAccentColor
+    val outerRibbonColor = if (metric == SpreadMetric.PRECIPITATION) {
+        spreadAccentColor.copy(alpha = if (isLightTheme) 0.22f else 0.24f)
     } else {
-        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+        spreadAccentColor.copy(alpha = if (isLightTheme) 0.16f else 0.24f)
     }
-    val primaryLineColor = if (isOverlayMode) primaryModelColor else spreadAccentColor
-
-    // Isolated timestamp state so scrubbing ONLY recomposes SpreadReadoutCard, not the chart host.
-    val activeTimestampState = remember(series) { mutableStateOf<Long?>(null) }
-
-    val markerVisibilityListener = remember(series) {
-        object : CartesianMarkerVisibilityListener {
-            private var lastSnappedTs: Long? = null
-
-            override fun onShown(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                val rawX = targets.firstOrNull()?.x?.toLong()
-                val snapped = rawX?.let { x ->
-                    series.points.minByOrNull { abs(it.timestampEpochMs - x) }
-                        ?.takeIf { abs(it.timestampEpochMs - x) <= SCRUB_MATCH_TOLERANCE_MS }
-                        ?.timestampEpochMs ?: x
-                }
-                if (snapped != lastSnappedTs) {
-                    lastSnappedTs = snapped
-                    activeTimestampState.value = snapped
-                }
-            }
-
-            override fun onUpdated(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                onShown(marker, targets)
-            }
-
-            override fun onHidden(marker: CartesianMarker) {
-                if (lastSnappedTs != null) {
-                    lastSnappedTs = null
-                    activeTimestampState.value = null
-                }
-            }
-        }
+    val innerRibbonColor = if (metric == SpreadMetric.PRECIPITATION) {
+        spreadAccentColor.copy(alpha = if (isLightTheme) 0.42f else 0.44f)
+    } else {
+        spreadAccentColor.copy(alpha = if (isLightTheme) 0.34f else 0.42f)
     }
+    val outerBorderColor = if (metric == SpreadMetric.PRECIPITATION) {
+        spreadAccentColor.copy(alpha = if (isLightTheme) 0.55f else 0.58f)
+    } else {
+        spreadAccentColor.copy(alpha = if (isLightTheme) 0.36f else 0.42f)
+    }
+    val secondaryLineColor = when {
+        metric == SpreadMetric.PRECIPITATION -> if (isLightTheme) Color(0xFFE65100) else Color(0xFFFFB74D)
+        isOverlayMode -> spreadAccentColor
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+    }
+    val primaryLineColor = when {
+        metric == SpreadMetric.PRECIPITATION && isOverlayMode ->
+            if (isLightTheme) Color(0xFF1565C0) else Color(0xFF82B1FF)
+        isOverlayMode -> primaryModelColor
+        else -> spreadAccentColor
+    }
+
+    val seriesTimestamps = remember(series) { series.points.map { it.timestampEpochMs } }
+    // Isolated index state so scrubbing ONLY recomposes SpreadReadoutCard, not the chart host.
+    val scrubHolder = rememberChartScrubHolder(series)
+    val markerVisibilityListener = rememberIndexedMarkerListener(
+        timestamps = seriesTimestamps,
+        scrubHolder = scrubHolder,
+        toleranceMs = SCRUB_MATCH_TOLERANCE_MS
+    )
 
     val modelProducer = remember { CartesianChartModelProducer() }
     LaunchedEffect(series, isOverlayMode) {
@@ -514,52 +541,56 @@ private fun EnsembleUncertaintyChartContent(
         }
     }
 
-    val timeValueFormatter = remember(location.timeZone, context.is12Hour) {
-        CartesianValueFormatter { _, value, _ ->
-            Date(value.toLong()).getFormattedTime(location, context, context.is12Hour)
-        }
+    val is12Hour = context.is12Hour
+    val timeValueFormatter = rememberCachedCartesianValueFormatter(location.timeZone, is12Hour) { value ->
+        Date(value.toLong()).getFormattedTime(location, context, is12Hour)
     }
-    val endAxisFormatter = remember(formatValue) {
-        CartesianValueFormatter { _, value, _ -> formatValue(value) }
+    val endAxisFormatter = rememberCachedCartesianValueFormatter(formatValue) { value ->
+        formatValue(value)
     }
 
-    val formatValueState by rememberUpdatedState(formatValue)
-    val markerFormatter = remember(series, isOverlayMode, location) {
-        DefaultCartesianMarker.ValueFormatter { _, targets ->
-            val x = targets.firstOrNull()?.x?.toLong()
-            val resolved = x?.let { px ->
-                EnsembleSpreadExtractor.resolveMarkerDisplayValue(
-                    series = series,
-                    targetX = px,
-                    isOverlayMode = isOverlayMode,
-                    toleranceMs = SCRUB_MATCH_TOLERANCE_MS
-                )
-            }
+    val markerLabelsByIndex = remember(series, isOverlayMode, location, is12Hour, formatValue) {
+        series.points.map { pt ->
+            val resolved = EnsembleSpreadExtractor.resolveMarkerDisplayValue(
+                series = series,
+                targetX = pt.timestampEpochMs,
+                isOverlayMode = isOverlayMode,
+                toleranceMs = SCRUB_MATCH_TOLERANCE_MS
+            )
             if (resolved != null) {
                 val (ts, displayValue) = resolved
-                val time = Date(ts).getFormattedTime(location, context, context.is12Hour)
-                "$time · ${formatValueState(displayValue)}"
+                val time = Date(ts).getFormattedTime(location, context, is12Hour)
+                "$time · ${formatValue(displayValue)}"
             } else {
                 ""
             }
         }
     }
+    val markerFormatter = remember(seriesTimestamps, markerLabelsByIndex) {
+        DefaultCartesianMarker.ValueFormatter { _, targets ->
+            val x = targets.firstOrNull()?.x?.toLong() ?: return@ValueFormatter ""
+            val idx = snapTimestampToIndex(seriesTimestamps, x, SCRUB_MATCH_TOLERANCE_MS)
+            markerLabelsByIndex.getOrNull(idx) ?: ""
+        }
+    }
 
+    val markerBgColor = remember(context, isLightTheme) {
+        Color(context.getThemeColor(androidx.appcompat.R.attr.colorPrimary))
+    }
+    val markerTextColor = remember(context, isLightTheme) {
+        Color(context.getThemeColor(com.google.android.material.R.attr.colorOnPrimary))
+    }
     val marker = rememberDefaultCartesianMarker(
         label = rememberTextComponent(
-            style = TextStyle(
-                color = Color(context.getThemeColor(com.google.android.material.R.attr.colorOnPrimary)),
-                textAlign = TextAlign.Center
-            ),
-            background = rememberShapeComponent(
-                fill = Fill(Color(context.getThemeColor(androidx.appcompat.R.attr.colorPrimary))),
-                shape = RoundedCornerShape(50),
-                shadows = listOf(
-                    Shadow(
-                        radius = 4.dp,
-                        spread = 2.dp
-                    )
+            style = remember(markerTextColor) {
+                TextStyle(
+                    color = markerTextColor,
+                    textAlign = TextAlign.Center
                 )
+            },
+            background = rememberShapeComponent(
+                fill = remember(markerBgColor) { Fill(markerBgColor) },
+                shape = remember { RoundedCornerShape(50) }
             ),
             padding = Insets(
                 dimensionResource(R.dimen.normal_margin),
@@ -567,7 +598,7 @@ private fun EnsembleUncertaintyChartContent(
             ),
             minWidth = TextComponent.MinWidth.fixed(40.dp)
         ),
-        guideline = rememberLineComponent(fill = Fill(labelColor)),
+        guideline = rememberLineComponent(fill = remember(labelColor) { Fill(labelColor) }),
         valueFormatter = markerFormatter
     )
 
@@ -579,15 +610,48 @@ private fun EnsembleUncertaintyChartContent(
             maxY = series.maxY
         )
     }
-    val decorations = remember(series, outerRibbonColor, innerRibbonColor) {
+    val decorations = remember(series, outerRibbonColor, innerRibbonColor, outerBorderColor) {
         listOf(
             PercentileRibbonDecoration(
                 points = series.points,
                 outerFillColor = outerRibbonColor,
                 innerFillColor = innerRibbonColor,
+                outerBorderColor = outerBorderColor,
                 verticalAxisPosition = Axis.Position.Vertical.End
             )
         )
+    }
+
+    val primaryLine = LineCartesianLayer.rememberLine(
+        fill = remember(primaryLineColor) { LineCartesianLayer.LineFill.single(Fill(primaryLineColor)) },
+        areaFill = null,
+        stroke = remember { LineCartesianLayer.LineStroke.Continuous(3.2.dp) },
+        interpolator = LineCartesianLayer.Interpolator.Sharp
+    )
+    val secondaryLine = LineCartesianLayer.rememberLine(
+        fill = remember(secondaryLineColor) { LineCartesianLayer.LineFill.single(Fill(secondaryLineColor)) },
+        areaFill = null,
+        stroke = remember {
+            LineCartesianLayer.LineStroke.Dashed(
+                thickness = 2.4.dp,
+                dashLength = 6.dp,
+                gapLength = 4.dp
+            )
+        },
+        interpolator = LineCartesianLayer.Interpolator.Sharp
+    )
+    val lineProvider = remember(primaryLine, secondaryLine) {
+        LineCartesianLayer.LineProvider.series(primaryLine, secondaryLine)
+    }
+    val lineFillObj = remember(lineColor) { Fill(lineColor) }
+    val labelTextStyle = remember(labelColor) { TextStyle(color = labelColor) }
+    val axisLine = rememberAxisLineComponent(fill = lineFillObj)
+    val axisLabel = rememberAxisLabelComponent(style = labelTextStyle)
+    val axisTick = rememberAxisTickComponent(fill = lineFillObj)
+    val axisGuideline = rememberAxisGuidelineComponent(fill = lineFillObj)
+    val endAxisItemPlacer = remember(yStep) { VerticalAxis.ItemPlacer.step({ yStep }) }
+    val bottomAxisItemPlacer = remember(startingDate, location.timeZone) {
+        TimeHorizontalAxisItemPlacer(startingDate, location.timeZone)
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -596,7 +660,7 @@ private fun EnsembleUncertaintyChartContent(
             series = series,
             isOverlayMode = isOverlayMode,
             activeModelName = activeModelName,
-            activeTimestampProvider = { activeTimestampState.value },
+            scrubHolder = scrubHolder,
             formatValue = formatValue,
             accentColor = primaryLineColor
         )
@@ -605,44 +669,25 @@ private fun EnsembleUncertaintyChartContent(
         CartesianChartHost(
             chart = rememberCartesianChart(
                 rememberLineCartesianLayer(
-                    lineProvider = LineCartesianLayer.LineProvider.series(
-                        LineCartesianLayer.rememberLine(
-                            fill = LineCartesianLayer.LineFill.single(Fill(primaryLineColor)),
-                            areaFill = null,
-                            stroke = LineCartesianLayer.LineStroke.Continuous(3.2.dp),
-                            interpolator = LineCartesianLayer.Interpolator.Sharp
-                        ),
-                        LineCartesianLayer.rememberLine(
-                            fill = LineCartesianLayer.LineFill.single(Fill(secondaryLineColor)),
-                            areaFill = null,
-                            stroke = LineCartesianLayer.LineStroke.Dashed(
-                                thickness = 2.2.dp,
-                                dashLength = 6.dp,
-                                gapLength = 4.dp
-                            ),
-                            interpolator = LineCartesianLayer.Interpolator.Sharp
-                        )
-                    ),
+                    lineProvider = lineProvider,
                     rangeProvider = rangeProvider,
                     verticalAxisPosition = Axis.Position.Vertical.End
                 ),
                 endAxis = VerticalAxis.rememberEnd(
-                    line = rememberAxisLineComponent(fill = Fill(lineColor)),
-                    label = rememberAxisLabelComponent(style = TextStyle(color = labelColor)),
+                    line = axisLine,
+                    label = axisLabel,
                     valueFormatter = endAxisFormatter,
-                    tick = rememberAxisTickComponent(fill = Fill(lineColor)),
-                    guideline = rememberAxisGuidelineComponent(fill = Fill(lineColor)),
-                    itemPlacer = remember(yStep) { VerticalAxis.ItemPlacer.step({ yStep }) }
+                    tick = axisTick,
+                    guideline = axisGuideline,
+                    itemPlacer = endAxisItemPlacer
                 ),
                 bottomAxis = HorizontalAxis.rememberBottom(
-                    line = rememberAxisLineComponent(fill = Fill(lineColor)),
-                    label = rememberAxisLabelComponent(style = TextStyle(color = labelColor)),
+                    line = axisLine,
+                    label = axisLabel,
                     valueFormatter = timeValueFormatter,
-                    tick = rememberAxisTickComponent(fill = Fill(lineColor)),
-                    guideline = rememberAxisGuidelineComponent(fill = Fill(lineColor)),
-                    itemPlacer = remember(startingDate, location.timeZone) {
-                        TimeHorizontalAxisItemPlacer(startingDate, location.timeZone)
-                    }
+                    tick = axisTick,
+                    guideline = axisGuideline,
+                    itemPlacer = bottomAxisItemPlacer
                 ),
                 decorations = decorations,
                 marker = marker,
@@ -656,6 +701,22 @@ private fun EnsembleUncertaintyChartContent(
             scrollState = rememberVicoScrollState(scrollEnabled = false),
             animateIn = SettingsManager.getInstance(context).isElementsAnimationEnabled
         )
+
+        if (metric == SpreadMetric.PRECIPITATION && series.isAllZeroSpread) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.personal_spread_precip_all_zero, series.memberCount),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.height(dimensionResource(R.dimen.small_margin)))
         SpreadLegend(
@@ -676,36 +737,29 @@ private fun SpreadReadoutCard(
     series: SpreadDaySeries,
     isOverlayMode: Boolean,
     activeModelName: String,
-    activeTimestampProvider: () -> Long?,
+    scrubHolder: ChartScrubHolder,
     formatValue: (Double) -> String,
     accentColor: Color,
 ) {
     val context = LocalContext.current
     val modelLabel = EnsembleModelLabels.displayName(series.modelId)
 
-    val activeSelection by remember(series, activeTimestampProvider) {
-        derivedStateOf {
-            val targetX = activeTimestampProvider() ?: return@derivedStateOf null
-            val spreadPoint = series.points.minByOrNull { abs(it.timestampEpochMs - targetX) }
-                ?.takeIf { abs(it.timestampEpochMs - targetX) <= SCRUB_MATCH_TOLERANCE_MS }
-                ?: return@derivedStateOf null
-            val primaryPoint = if (isOverlayMode) {
-                series.primaryPoints.minByOrNull { abs(it.timestampEpochMs - targetX) }
-                    ?.takeIf { abs(it.timestampEpochMs - targetX) <= SCRUB_MATCH_TOLERANCE_MS }
-            } else {
-                null
-            }
-            spreadPoint to primaryPoint
-        }
+    val activeIdx = scrubHolder.activeIndex
+    val activePoint = series.points.getOrNull(activeIdx)
+    val primaryPoint = if (activePoint != null && isOverlayMode) {
+        val targetX = activePoint.timestampEpochMs
+        series.primaryPoints.minByOrNull { abs(it.timestampEpochMs - targetX) }
+            ?.takeIf { abs(it.timestampEpochMs - targetX) <= SCRUB_MATCH_TOLERANCE_MS }
+    } else {
+        null
     }
 
-    val currentSelection = activeSelection
     Surface(
         shape = RoundedCornerShape(12.dp),
         tonalElevation = 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        if (currentSelection == null) {
+        if (activePoint == null) {
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -731,7 +785,6 @@ private fun SpreadReadoutCard(
                 )
             }
         } else {
-            val (activePoint, primaryPoint) = currentSelection
             val stats = activePoint.stats
             val timeText = Date(activePoint.timestampEpochMs).getFormattedTime(
                 location = location,

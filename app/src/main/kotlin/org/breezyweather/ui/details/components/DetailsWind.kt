@@ -88,7 +88,9 @@ import org.breezyweather.domain.weather.model.getDirection
 import org.breezyweather.domain.weather.model.getIndex
 // --- PERSONAL FORK HOOKUP ---
 import org.breezyweather.personal.ui.common.ModelIndicatorChip
-import org.breezyweather.personal.ui.common.rememberDeduplicatedMarkerListener
+import org.breezyweather.personal.ui.common.ScrubbedHeaderSlot
+import org.breezyweather.personal.ui.common.rememberChartScrubHolder
+import org.breezyweather.personal.ui.common.rememberIndexedMarkerListener
 import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadChartHost
 import org.breezyweather.personal.ui.uncertainty.SpreadMetric
 // --- END PERSONAL FORK HOOKUP ---
@@ -122,12 +124,11 @@ fun DetailsWind(
             }
         }.toImmutableMap()
     }
-    val activeItemState = remember { mutableStateOf<Pair<Date, Wind>?>(null) }
-    val markerVisibilityListener = rememberDeduplicatedMarkerListener(
-        mappedValues = mappedValues,
-        activeItemState = activeItemState,
-        defaultOnHide = defaultValue
-    )
+    // --- PERSONAL FORK HOOKUP ---
+    val scrubKeys = remember(mappedValues) { mappedValues.keys.toList() }
+    val scrubHolder = rememberChartScrubHolder(scrubKeys)
+    val markerVisibilityListener = rememberIndexedMarkerListener(scrubKeys, scrubHolder)
+    // --- END PERSONAL FORK HOOKUP ---
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -142,7 +143,14 @@ fun DetailsWind(
         }
         // --- END PERSONAL FORK HOOKUP ---
         item {
-            WindHeader(location, daily, activeItemState.value, defaultValue)
+            // --- PERSONAL FORK HOOKUP ---
+            ScrubbedHeaderSlot(scrubHolder) { idx ->
+                val activeWind = scrubKeys.getOrNull(idx)?.let { ts ->
+                    mappedValues[ts]?.let { Date(ts) to it }
+                } ?: defaultValue
+                WindHeader(location, daily, activeWind, defaultValue)
+            }
+            // --- END PERSONAL FORK HOOKUP ---
         }
         item {
             Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))

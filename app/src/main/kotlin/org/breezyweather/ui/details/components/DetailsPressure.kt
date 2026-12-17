@@ -68,6 +68,9 @@ import org.breezyweather.common.utils.UnitUtils
 import org.breezyweather.domain.settings.SettingsManager
 // --- PERSONAL FORK HOOKUP ---
 import org.breezyweather.personal.ui.common.ModelIndicatorChip
+import org.breezyweather.personal.ui.common.ScrubbedHeaderSlot
+import org.breezyweather.personal.ui.common.rememberChartScrubHolder
+import org.breezyweather.personal.ui.common.rememberIndexedMarkerListener
 import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadChartHost
 import org.breezyweather.personal.ui.uncertainty.SpreadMetric
 // --- END PERSONAL FORK HOOKUP ---
@@ -99,26 +102,11 @@ fun DetailsPressure(
             }
         }.toImmutableMap()
     }
-    var activeItem: Pair<Date, Pressure>? by remember { mutableStateOf(null) }
-    val markerVisibilityListener = remember {
-        object : CartesianMarkerVisibilityListener {
-            override fun onShown(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                activeItem = targets.firstOrNull()?.let { target ->
-                    mappedValues.getOrElse(target.x.toLong()) { null }?.let {
-                        Pair(target.x.toLong().toDate(), it)
-                    }
-                }
-            }
-
-            override fun onUpdated(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                onShown(marker, targets)
-            }
-
-            override fun onHidden(marker: CartesianMarker) {
-                activeItem = null
-            }
-        }
-    }
+    // --- PERSONAL FORK HOOKUP ---
+    val scrubKeys = remember(mappedValues) { mappedValues.keys.toList() }
+    val scrubHolder = rememberChartScrubHolder(scrubKeys)
+    val markerVisibilityListener = rememberIndexedMarkerListener(scrubKeys, scrubHolder)
+    // --- END PERSONAL FORK HOOKUP ---
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -133,7 +121,14 @@ fun DetailsPressure(
         }
         // --- END PERSONAL FORK HOOKUP ---
         item {
-            PressureHeader(location, daily, activeItem, defaultValue)
+            // --- PERSONAL FORK HOOKUP ---
+            ScrubbedHeaderSlot(scrubHolder) { idx ->
+                val activePressure = scrubKeys.getOrNull(idx)?.let { ts ->
+                    mappedValues[ts]?.let { Date(ts) to it }
+                }
+                PressureHeader(location, daily, activePressure, defaultValue)
+            }
+            // --- END PERSONAL FORK HOOKUP ---
         }
         item {
             Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))

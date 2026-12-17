@@ -73,4 +73,32 @@ data class ThresholdAlertTrigger(
     val isLiveAqiStation: Boolean = false,
     val suppressedByCooldown: Boolean = false,
     val severityJumpOverride: Boolean = false,
+    val windowStartEpochMs: Long = peakTimestampEpochMs,
+    val windowEndEpochMs: Long = peakTimestampEpochMs,
+    val matchedRuleText: String = "",
+)
+
+@Serializable
+data class AlertCheckStatus(
+    val lastCheckedEpochMs: Long = 0L,
+    val lastSummary: String = "",
+)
+
+data class Next12hPeakSnapshot(
+    val maxRainMmH: Double? = null,
+    val maxRainProbPct: Int? = null,
+    val maxUv: Double? = null,
+    val maxUsAqi: Int? = null,
+    val forecastModelName: String = "",
+    val aqiModelName: String = "",
+    val hasWeatherData: Boolean = false,
+)
+
+data class LiveAlertCheckResult(
+    val peaks: Next12hPeakSnapshot,
+    val triggers: List<ThresholdAlertTrigger>,
+    val postedCount: Int,
+    val summary: String,
+    val checkedAtEpochMs: Long,
+    val permissionDenied: Boolean = false,
 )

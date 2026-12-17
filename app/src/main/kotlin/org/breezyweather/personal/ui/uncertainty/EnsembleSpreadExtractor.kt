@@ -33,6 +33,7 @@ data class SpreadDaySeries(
     val primaryPoints: List<PrimaryChartPoint> = emptyList(),
     val minY: Double,
     val maxY: Double,
+    val isAllZeroSpread: Boolean = false,
 )
 
 /**
@@ -157,7 +158,16 @@ object EnsembleSpreadExtractor {
         val combinedMax = cleanPrimary.maxOfOrNull { it.value }?.let { max(maxP90, it) } ?: maxP90
 
         val (minY, maxY) = when (metric) {
-            SpreadMetric.PRECIPITATION, SpreadMetric.WIND -> {
+            SpreadMetric.PRECIPITATION -> {
+                val targetMax = if (combinedMax > 0.0) {
+                    max(minPositiveMaxY, combinedMax * 1.25)
+                } else {
+                    minPositiveMaxY
+                }
+                val roundedMax = ceil(targetMax / safeStep) * safeStep
+                0.0 to max(roundedMax, safeStep)
+            }
+            SpreadMetric.WIND -> {
                 val targetMax = max(combinedMax, minPositiveMaxY)
                 val roundedMax = ceil(targetMax / safeStep) * safeStep
                 0.0 to max(roundedMax, safeStep)
@@ -181,13 +191,17 @@ object EnsembleSpreadExtractor {
             }
         }
 
+        val isAllZeroSpread = metric == SpreadMetric.PRECIPITATION &&
+            convertedPoints.all { it.stats.p90 <= 1e-4 && it.stats.mean <= 1e-4 }
+
         return SpreadDaySeries(
             modelId = entry.modelId,
             memberCount = entry.memberCount,
             points = convertedPoints,
             primaryPoints = cleanPrimary,
             minY = minY,
-            maxY = maxY
+            maxY = maxY,
+            isAllZeroSpread = isAllZeroSpread
         )
     }
 
@@ -241,5 +255,22 @@ object EnsembleSpreadExtractor {
             ?.takeIf { abs(it.timestampEpochMs - targetX) <= toleranceMs }
             ?: return null
         return spreadPt.timestampEpochMs to spreadPt.stats.mean
+    }
+
+    /**
+     * Computes a clean precipitation upper Y-bound (in mm) and step size (in mm)
+     * so small rain events remain clearly visible instead of being squashed to 15 mm.
+     */
+    fun computeSmartPrecipUpperAndStep(maxVisibleMm: Double): Pair<Double, Double> {
+        val safeMax = if (maxVisibleMm.isFinite() && maxVisibleMm > 0.0) maxVisibleMm else 0.0
+        val rawUpper = max(3.0, safeMax * 1.25)
+        val stepMm = when {
+            rawUpper <= 5.0 -> 1.0
+            rawUpper <= 12.0 -> 2.0
+            rawUpper <= 30.0 -> 5.0
+            else -> 10.0
+        }
+        val maxYMm = ceil(rawUpper / stepMm) * stepMm
+        return maxYMm to stepMm
     }
 }

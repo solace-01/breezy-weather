@@ -66,6 +66,9 @@ import org.breezyweather.common.extensions.toCalendarWithTimeZone
 import org.breezyweather.common.extensions.toTimezoneSpecificHour
 import org.breezyweather.common.extensions.windowHeightInDp
 import org.breezyweather.domain.settings.SettingsManager
+// --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.personal.ui.common.rememberCachedCartesianValueFormatter
+// --- END PERSONAL FORK HOOKUP ---
 import org.breezyweather.ui.theme.ThemeManager
 import java.util.Calendar
 import java.util.Date
@@ -158,9 +161,11 @@ fun BreezyBarChart(
         }
     )
 
-    val timeValueFormatter = CartesianValueFormatter { _, value, _ ->
+    // --- PERSONAL FORK HOOKUP ---
+    val timeValueFormatter = rememberCachedCartesianValueFormatter(location.timeZone, context.is12Hour) { value ->
         Date(value.toLong()).getFormattedTime(location, context, context.is12Hour)
     }
+    // --- END PERSONAL FORK HOOKUP ---
 
     CartesianChartHost(
         rememberCartesianChart(

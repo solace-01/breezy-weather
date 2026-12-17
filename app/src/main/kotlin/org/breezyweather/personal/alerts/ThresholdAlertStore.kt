@@ -89,6 +89,28 @@ class ThresholdAlertStore internal constructor(
         }
     }
 
+    fun saveLastCheckStatus(timestampEpochMs: Long, summary: String) {
+        synchronized(lock) {
+            preferences.edit()
+                .putLong(KEY_LAST_CHECK_TS, timestampEpochMs)
+                .putString(KEY_LAST_CHECK_SUMMARY, summary)
+                .apply()
+        }
+    }
+
+    fun getLastCheckStatus(): AlertCheckStatus {
+        synchronized(lock) {
+            val ts = runCatching { preferences.getLong(KEY_LAST_CHECK_TS, 0L) }.getOrDefault(0L)
+            val summary = runCatching { preferences.getString(KEY_LAST_CHECK_SUMMARY, "") }
+                .getOrNull()
+                .orEmpty()
+            return AlertCheckStatus(
+                lastCheckedEpochMs = ts,
+                lastSummary = summary
+            )
+        }
+    }
+
     private fun readConfigsLocked(): Map<String, LocationAlertConfig> {
         val raw = runCatching { preferences.getString(KEY_CONFIGS_JSON, null) }.getOrNull()
             ?: return emptyMap()
@@ -109,6 +131,8 @@ class ThresholdAlertStore internal constructor(
         const val PREFS_NAME = "personal_threshold_alerts_v1"
         private const val KEY_CONFIGS_JSON = "configs_json"
         private const val KEY_COOLDOWNS_JSON = "cooldowns_json"
+        private const val KEY_LAST_CHECK_TS = "last_check_ts"
+        private const val KEY_LAST_CHECK_SUMMARY = "last_check_summary"
 
         private val json = Json {
             ignoreUnknownKeys = true

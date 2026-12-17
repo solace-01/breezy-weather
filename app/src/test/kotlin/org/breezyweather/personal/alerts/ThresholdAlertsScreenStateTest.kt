@@ -79,6 +79,16 @@ class ThresholdAlertsScreenStateTest {
     }
 
     @Test
+    fun `ThresholdAlertStore handles corrupt lastCheckStatus prefs safely`() {
+        val prefs = mockk<SharedPreferences>(relaxed = true)
+        every { prefs.getLong(any(), any()) } throws ClassCastException("legacy non-long")
+        every { prefs.getString(any(), any()) } throws ClassCastException("legacy non-string")
+
+        val store = ThresholdAlertStore(prefs)
+        store.getLastCheckStatus() shouldBe AlertCheckStatus(lastCheckedEpochMs = 0L, lastSummary = "")
+    }
+
+    @Test
     fun `SettingsScreenRouter ThresholdAlerts route is unique and non-blank`() {
         val routes = listOf(
             SettingsScreenRouter.Root.route,

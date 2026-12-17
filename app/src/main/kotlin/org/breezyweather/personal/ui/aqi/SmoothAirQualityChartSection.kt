@@ -12,11 +12,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -27,6 +24,7 @@ import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -53,9 +51,7 @@ import com.patrykandpatrick.vico.compose.cartesian.decoration.HorizontalLine
 import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLine
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
-import com.patrykandpatrick.vico.compose.cartesian.marker.CartesianMarker
 import com.patrykandpatrick.vico.compose.cartesian.marker.CartesianMarkerController
-import com.patrykandpatrick.vico.compose.cartesian.marker.CartesianMarkerVisibilityListener
 import com.patrykandpatrick.vico.compose.cartesian.marker.DefaultCartesianMarker
 import com.patrykandpatrick.vico.compose.cartesian.marker.rememberDefaultCartesianMarker
 import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
@@ -66,6 +62,7 @@ import com.patrykandpatrick.vico.compose.common.component.rememberLineComponent
 import com.patrykandpatrick.vico.compose.common.component.rememberTextComponent
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableMap
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
 import org.breezyweather.R
@@ -88,6 +85,10 @@ import org.breezyweather.domain.weather.model.getColor
 import org.breezyweather.domain.weather.model.getConcentration
 import org.breezyweather.domain.weather.model.getIndex
 import org.breezyweather.domain.weather.model.getName
+import org.breezyweather.personal.ui.common.ChartScrubHolder
+import org.breezyweather.personal.ui.common.rememberCachedCartesianValueFormatter
+import org.breezyweather.personal.ui.common.rememberChartScrubHolder
+import org.breezyweather.personal.ui.common.rememberIndexedMarkerListener
 import org.breezyweather.ui.common.charts.compose.SpecificVerticalAxisItemPlacer
 import org.breezyweather.ui.common.charts.compose.TimeHorizontalAxisItemPlacer
 import org.breezyweather.ui.common.charts.compose.TimeTopAxisItemPlacer
@@ -110,6 +111,10 @@ data class AqiChartSeriesData(
     val maxY: Int,
     val thresholds: ImmutableList<Int>,
     val warningThreshold: Double,
+    val airQualities: ImmutableList<AirQuality> = persistentListOf(),
+    val formattedTimes: ImmutableList<String> = persistentListOf(),
+    val levelNames: ImmutableList<String> = persistentListOf(),
+    val colorArgbs: ImmutableList<Int> = persistentListOf(),
 )
 
 /**
@@ -123,6 +128,9 @@ object AqiChartSeriesBuilder {
         hourlyList: List<Hourly>,
         supportedPollutants: List<PollutantIndex>,
         formatTopLabel: (Int) -> String,
+        formatTime: ((Long) -> String)? = null,
+        resolveLevelName: ((AirQuality, PollutantIndex?) -> String)? = null,
+        resolveColorArgb: ((AirQuality, PollutantIndex?) -> Int)? = null,
     ): Map<PollutantIndex?, AqiChartSeriesData> {
         val keys: List<PollutantIndex?> = buildList(supportedPollutants.size + 1) {
             add(null)
@@ -132,7 +140,17 @@ object AqiChartSeriesBuilder {
 
         return buildMap(keys.size) {
             keys.forEach { pollutant ->
-                put(pollutant, buildSingleSeries(sortedHourly, pollutant, formatTopLabel))
+                put(
+                    pollutant,
+                    buildSingleSeries(
+                        sortedHourly = sortedHourly,
+                        pollutant = pollutant,
+                        formatTopLabel = formatTopLabel,
+                        formatTime = formatTime,
+                        resolveLevelName = resolveLevelName,
+                        resolveColorArgb = resolveColorArgb
+                    )
+                )
             }
         }
     }
@@ -141,9 +159,16 @@ object AqiChartSeriesBuilder {
         sortedHourly: List<Hourly>,
         pollutant: PollutantIndex?,
         formatTopLabel: (Int) -> String,
+        formatTime: ((Long) -> String)? = null,
+        resolveLevelName: ((AirQuality, PollutantIndex?) -> String)? = null,
+        resolveColorArgb: ((AirQuality, PollutantIndex?) -> Int)? = null,
     ): AqiChartSeriesData {
         val xList = ArrayList<Long>(sortedHourly.size)
         val yList = ArrayList<Double>(sortedHourly.size)
+        val aqList = ArrayList<AirQuality>(sortedHourly.size)
+        val timeList = ArrayList<String>(sortedHourly.size)
+        val levelList = ArrayList<String>(sortedHourly.size)
+        val colorList = ArrayList<Int>(sortedHourly.size)
         val itemMap = LinkedHashMap<Long, AirQuality>(sortedHourly.size)
         val topLabels = LinkedHashMap<Long, String>(sortedHourly.size)
 
@@ -161,13 +186,13 @@ object AqiChartSeriesBuilder {
 
             xList.add(ts)
             yList.add(yValue)
+            aqList.add(aq)
             itemMap[ts] = aq
+            if (formatTime != null) timeList.add(formatTime(ts))
+            if (resolveLevelName != null) levelList.add(resolveLevelName(aq, pollutant))
+            if (resolveColorArgb != null) colorList.add(resolveColorArgb(aq, pollutant))
 
-            val topRounded = if (pollutant == null) {
-                yValue.roundToInt()
-            } else {
-                yValue.roundToInt()
-            }
+            val topRounded = yValue.roundToInt()
             topLabels[ts] = formatTopLabel(topRounded)
 
             val candidateMax = if (pollutant == null) {
@@ -192,7 +217,11 @@ object AqiChartSeriesBuilder {
             topAxisLabels = topLabels.toImmutableMap(),
             maxY = maxY,
             thresholds = thresholdsList,
-            warningThreshold = warningThreshold
+            warningThreshold = warningThreshold,
+            airQualities = aqList.toImmutableList(),
+            formattedTimes = timeList.toImmutableList(),
+            levelNames = levelList.toImmutableList(),
+            colorArgbs = colorList.toImmutableList()
         )
     }
 }
@@ -209,29 +238,30 @@ fun SmoothAirQualityHeaderAndChart(
 ) {
     val context = LocalContext.current
     val locale: Locale = context.currentLocale
+    val is12Hour = context.is12Hour
 
-    val seriesByPollutant = remember(hourlyList, supportedPollutants, locale) {
+    val seriesByPollutant = remember(hourlyList, supportedPollutants, locale, location.timeZone, is12Hour) {
         AqiChartSeriesBuilder.buildSeriesMap(
             hourlyList = hourlyList,
             supportedPollutants = supportedPollutants,
-            formatTopLabel = { value -> value.format(decimals = 0, locale = locale) }
+            formatTopLabel = { value -> value.format(decimals = 0, locale = locale) },
+            formatTime = { ts -> Date(ts).getFormattedTime(location, context, is12Hour) },
+            resolveLevelName = { aq, p -> aq.getName(context, p) ?: "" },
+            resolveColorArgb = { aq, p -> aq.getColor(context, p) }
         )
     }
 
     val activeSeries = seriesByPollutant[selectedPollutant]
-    // Keep scrubbed timestamp isolated inside state so reading it in SmoothAirQualityReadoutHeader
-    // NEVER triggers recomposition of the chart, pollutant switcher, or ActualVsForecastCard.
-    val activeTimestampState = remember(hourlyList) { mutableStateOf<Long?>(null) }
+    // Keep scrubbed index isolated inside ChartScrubHolder so reading it in SmoothAirQualityReadoutHeader
+    // NEVER triggers recomposition of SmoothAirQualityHeaderAndChart, SmoothAirQualityVicoChart, or ActualVsForecastCard.
+    val scrubHolder = rememberChartScrubHolder(hourlyList)
 
     LaunchedEffect(selectedPollutant, activeSeries) {
-        val currentTs = activeTimestampState.value
-        if (currentTs != null && activeSeries?.itemsByTimestamp?.containsKey(currentTs) != true) {
-            activeTimestampState.value = null
+        val currentIdx = scrubHolder.activeIndexFlow.value
+        val maxSize = activeSeries?.xValues?.size ?: 0
+        if (currentIdx != null && currentIdx >= maxSize) {
+            scrubHolder.clear()
         }
-    }
-
-    val onActiveTimestampChanged = remember(activeTimestampState) {
-        { ts: Long? -> activeTimestampState.value = ts }
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -241,7 +271,7 @@ fun SmoothAirQualityHeaderAndChart(
             selectedPollutant = selectedPollutant,
             defaultValue = defaultValue,
             activeSeries = activeSeries,
-            activeTimestampProvider = { activeTimestampState.value }
+            scrubHolder = scrubHolder
         )
         Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))
         if (activeSeries != null && activeSeries.xValues.size >= DetailScreen.CHART_MIN_COUNT) {
@@ -250,7 +280,7 @@ fun SmoothAirQualityHeaderAndChart(
                 selectedPollutant = selectedPollutant,
                 series = activeSeries,
                 daily = daily,
-                onActiveTimestampChanged = onActiveTimestampChanged
+                scrubHolder = scrubHolder
             )
         } else {
             UnavailableChart(activeSeries?.xValues?.size ?: 0)
@@ -265,25 +295,25 @@ private fun SmoothAirQualityReadoutHeader(
     selectedPollutant: PollutantIndex?,
     defaultValue: Pair<Date, AirQuality>?,
     activeSeries: AqiChartSeriesData?,
-    activeTimestampProvider: () -> Long?,
+    scrubHolder: ChartScrubHolder,
 ) {
     val context = LocalContext.current
-    val activeItem by remember(activeSeries, activeTimestampProvider) {
-        derivedStateOf {
-            activeTimestampProvider()?.let { ts ->
-                activeSeries?.itemsByTimestamp?.get(ts)?.let { aq ->
-                    Pair(ts.toDate(), aq)
-                }
-            }
-        }
+    val activeIdx = scrubHolder.activeIndex
+    val activeAq = if (activeSeries != null && activeIdx in activeSeries.airQualities.indices) {
+        activeSeries.airQualities[activeIdx]
+    } else {
+        null
     }
 
-    val currentActive = activeItem
-    if (currentActive != null) {
+    if (activeSeries != null && activeAq != null) {
+        val precomputedTime = activeSeries.formattedTimes.getOrNull(activeIdx)
+            ?: Date(activeSeries.xValues[activeIdx]).getFormattedTime(location, context, context.is12Hour)
         SmoothAirQualityItem(
-            header = currentActive.first.getFormattedTime(location, context, context.is12Hour),
+            header = precomputedTime,
             selectedPollutant = selectedPollutant,
-            airQuality = currentActive.second
+            airQuality = activeAq,
+            precomputedLevelName = activeSeries.levelNames.getOrNull(activeIdx)?.takeIf { it.isNotEmpty() },
+            precomputedColorArgb = activeSeries.colorArgbs.getOrNull(activeIdx)
         )
     } else if (daily.airQuality?.isValid == true) {
         SmoothAirQualityItem(
@@ -306,8 +336,60 @@ private fun SmoothAirQualityItem(
     selectedPollutant: PollutantIndex?,
     airQuality: AirQuality?,
     modifier: Modifier = Modifier,
+    precomputedLevelName: String? = null,
+    precomputedColorArgb: Int? = null,
 ) {
     val context = LocalContext.current
+    val dotColor = remember(airQuality, selectedPollutant, precomputedColorArgb) {
+        val argb = precomputedColorArgb ?: airQuality?.getColor(context, selectedPollutant)
+        argb?.let { Color(it) } ?: Color.Transparent
+    }
+    val levelName = precomputedLevelName ?: airQuality?.getName(context, selectedPollutant)
+    val labelSmallStyle = MaterialTheme.typography.headlineSmall
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    val formattedConcentration = if (selectedPollutant != null) {
+        airQuality?.getConcentration(selectedPollutant)?.let {
+            UnitUtils.formatUnitsDifferentFontSize(
+                formattedMeasure = PollutantIndex.getUnit(selectedPollutant)
+                    .formatMeasure(context, it),
+                fontSize = labelSmallStyle.fontSize
+            )
+        }
+    } else {
+        null
+    }
+
+    val formattedValueText: AnnotatedString = remember(
+        airQuality,
+        selectedPollutant,
+        formattedConcentration,
+        levelName,
+        labelSmallStyle.fontSize,
+        onSurfaceVariant
+    ) {
+        buildAnnotatedString {
+            if (selectedPollutant == null) {
+                airQuality?.getIndex()?.let {
+                    append(it.format(decimals = 0, locale = context.currentLocale))
+                    append(" ")
+                }
+            } else if (formattedConcentration != null) {
+                append(formattedConcentration)
+                append(" ")
+            }
+            levelName?.let {
+                withStyle(
+                    style = SpanStyle(
+                        fontSize = labelSmallStyle.fontSize,
+                        color = onSurfaceVariant
+                    )
+                ) {
+                    append(it)
+                }
+            }
+        }
+    }
+
     Row(
         horizontalArrangement = Arrangement.spacedBy(dimensionResource(R.dimen.small_margin)),
         verticalAlignment = Alignment.CenterVertically,
@@ -317,7 +399,7 @@ private fun SmoothAirQualityItem(
             modifier = Modifier.size(dimensionResource(R.dimen.material_icon_size)),
             painter = painterResource(R.drawable.ic_circle),
             contentDescription = null,
-            tint = airQuality?.getColor(context, selectedPollutant)?.let { Color(it) } ?: Color.Transparent
+            tint = dotColor
         )
         Column {
             TextFixedHeight(
@@ -325,35 +407,7 @@ private fun SmoothAirQualityItem(
                 style = MaterialTheme.typography.labelMedium
             )
             TextFixedHeight(
-                text = buildAnnotatedString {
-                    if (selectedPollutant == null) {
-                        airQuality?.getIndex()?.let {
-                            append(it.format(decimals = 0, locale = context.currentLocale))
-                            append(" ")
-                        }
-                    } else {
-                        airQuality?.getConcentration(selectedPollutant)?.let {
-                            append(
-                                UnitUtils.formatUnitsDifferentFontSize(
-                                    formattedMeasure = PollutantIndex.getUnit(selectedPollutant)
-                                        .formatMeasure(context, it),
-                                    fontSize = MaterialTheme.typography.headlineSmall.fontSize
-                                )
-                            )
-                            append(" ")
-                        }
-                    }
-                    airQuality?.getName(context, selectedPollutant)?.let {
-                        withStyle(
-                            style = SpanStyle(
-                                fontSize = MaterialTheme.typography.headlineSmall.fontSize,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        ) {
-                            append(it)
-                        }
-                    }
-                },
+                text = formattedValueText,
                 style = MaterialTheme.typography.displaySmall
             )
         }
@@ -366,7 +420,7 @@ private fun SmoothAirQualityVicoChart(
     selectedPollutant: PollutantIndex?,
     series: AqiChartSeriesData,
     daily: Daily,
-    onActiveTimestampChanged: (Long?) -> Unit,
+    scrubHolder: ChartScrubHolder,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -389,31 +443,10 @@ private fun SmoothAirQualityVicoChart(
         }
     }
 
-    val onTimestampCallback by rememberUpdatedState(onActiveTimestampChanged)
-    val markerVisibilityListener = remember {
-        object : CartesianMarkerVisibilityListener {
-            private var lastTimestampMs: Long? = Long.MIN_VALUE
-
-            override fun onShown(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                val ts = targets.firstOrNull()?.x?.toLong()
-                if (ts != lastTimestampMs) {
-                    lastTimestampMs = ts
-                    onTimestampCallback(ts)
-                }
-            }
-
-            override fun onUpdated(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                onShown(marker, targets)
-            }
-
-            override fun onHidden(marker: CartesianMarker) {
-                if (lastTimestampMs != Long.MIN_VALUE) {
-                    lastTimestampMs = Long.MIN_VALUE
-                    onTimestampCallback(null)
-                }
-            }
-        }
-    }
+    val markerVisibilityListener = rememberIndexedMarkerListener(
+        timestamps = series.xValues,
+        scrubHolder = scrubHolder
+    )
 
     val startingDate = remember(daily.date, location.timeZone) {
         daily.date.toTimezoneSpecificHour(location.timeZone, 0)
@@ -453,18 +486,14 @@ private fun SmoothAirQualityVicoChart(
             .toImmutableMap()
     }
 
-    val timeValueFormatter = remember(location.timeZone, is12Hour, locale) {
-        CartesianValueFormatter { _, value, _ ->
-            Date(value.toLong()).getFormattedTime(location, context, is12Hour)
-        }
+    val timeValueFormatter = rememberCachedCartesianValueFormatter(location.timeZone, is12Hour, locale) { value ->
+        Date(value.toLong()).getFormattedTime(location, context, is12Hour)
     }
-    val endAxisValueFormatter = remember(selectedPollutant, locale) {
-        CartesianValueFormatter { _, value, _ ->
-            if (selectedPollutant == null) {
-                value.roundToInt().format(decimals = 0, locale = locale)
-            } else {
-                PollutantIndex.getUnit(selectedPollutant).formatMeasure(context, value)
-            }
+    val endAxisValueFormatter = rememberCachedCartesianValueFormatter(selectedPollutant, locale) { value ->
+        if (selectedPollutant == null) {
+            value.roundToInt().format(decimals = 0, locale = locale)
+        } else {
+            PollutantIndex.getUnit(selectedPollutant).formatMeasure(context, value)
         }
     }
     val topAxisValueFormatter = remember(series) {
@@ -497,37 +526,50 @@ private fun SmoothAirQualityVicoChart(
     }
     val axisPosition = if (isRtl) Axis.Position.Vertical.Start else Axis.Position.Vertical.End
 
+    val lineFill = remember(axisPosition, colorScale) {
+        LineCartesianLayer.LineFill.colorScale(axisPosition) {
+            colorScale.entries.forEach { it.value at it.key }
+        }
+    }
+    val areaFill = remember(axisPosition, colorScale) {
+        LineCartesianLayer.AreaFill.colorScale(axisPosition) {
+            colorScale.entries.forEach {
+                Color(
+                    ColorUtils.setAlphaComponent(it.value.toArgb(), (255 * 0.5).roundToInt())
+                ) at it.key
+            }
+        }
+    }
+    val lineStroke = remember { LineCartesianLayer.LineStroke.Continuous(5.dp) }
+    val chartLine = LineCartesianLayer.rememberLine(
+        fill = lineFill,
+        areaFill = areaFill,
+        stroke = lineStroke
+    )
+    val lineProvider = remember(chartLine) {
+        LineCartesianLayer.LineProvider.series(chartLine)
+    }
     val lineLayer = rememberLineCartesianLayer(
-        lineProvider = LineCartesianLayer.LineProvider.series(
-            LineCartesianLayer.rememberLine(
-                fill = LineCartesianLayer.LineFill.colorScale(axisPosition) {
-                    colorScale.entries.forEach { it.value at it.key }
-                },
-                areaFill = LineCartesianLayer.AreaFill.colorScale(axisPosition) {
-                    colorScale.entries.forEach {
-                        Color(
-                            ColorUtils.setAlphaComponent(it.value.toArgb(), (255 * 0.5).roundToInt())
-                        ) at it.key
-                    }
-                },
-                stroke = LineCartesianLayer.LineStroke.Continuous(5.dp)
-            )
-        ),
+        lineProvider = lineProvider,
         rangeProvider = rangeProvider
     )
 
+    val lineFillObj = remember(lineColor) { Fill(lineColor) }
+    val labelFillObj = remember(labelColor) { Fill(labelColor) }
+    val labelTextStyle = remember(labelColor) { TextStyle(color = labelColor) }
+    val transparentTextStyle = remember { TextStyle(color = Color.Transparent) }
+    val defaultMarkerValueFormatter = remember {
+        DefaultCartesianMarker.ValueFormatter.default(colorCode = false)
+    }
+
     val marker = rememberDefaultCartesianMarker(
-        label = rememberTextComponent(
-            style = TextStyle(color = Color.Transparent)
-        ),
-        guideline = rememberLineComponent(fill = Fill(labelColor)),
-        valueFormatter = remember {
-            DefaultCartesianMarker.ValueFormatter.default(colorCode = false)
-        }
+        label = rememberTextComponent(style = transparentTextStyle),
+        guideline = rememberLineComponent(fill = labelFillObj),
+        valueFormatter = defaultMarkerValueFormatter
     )
 
-    val warningLineComponent = rememberLineComponent(fill = Fill(lineColor))
-    val warningLabelComponent = rememberTextComponent(style = TextStyle(color = labelColor))
+    val warningLineComponent = rememberLineComponent(fill = lineFillObj)
+    val warningLabelComponent = rememberTextComponent(style = labelTextStyle)
     val horizontalWarningLine = remember(
         series.warningThreshold,
         warningLineComponent,
@@ -546,28 +588,33 @@ private fun SmoothAirQualityVicoChart(
         if (isTrendHorizontalLinesEnabled) listOf(horizontalWarningLine) else emptyList()
     }
 
+    val axisLine = rememberAxisLineComponent(fill = lineFillObj)
+    val axisLabel = rememberAxisLabelComponent(style = labelTextStyle)
+    val axisTick = rememberAxisTickComponent(fill = lineFillObj)
+    val axisGuideline = rememberAxisGuidelineComponent(fill = lineFillObj)
+
     CartesianChartHost(
         chart = rememberCartesianChart(
             lineLayer,
             endAxis = VerticalAxis.rememberEnd(
-                line = rememberAxisLineComponent(fill = Fill(lineColor)),
-                label = rememberAxisLabelComponent(style = TextStyle(color = labelColor)),
+                line = axisLine,
+                label = axisLabel,
                 valueFormatter = endAxisValueFormatter,
-                tick = rememberAxisTickComponent(fill = Fill(lineColor)),
-                guideline = rememberAxisGuidelineComponent(fill = Fill(lineColor)),
+                tick = axisTick,
+                guideline = axisGuideline,
                 itemPlacer = endAxisItemPlacer
             ),
             bottomAxis = HorizontalAxis.rememberBottom(
-                line = rememberAxisLineComponent(fill = Fill(lineColor)),
-                label = rememberAxisLabelComponent(style = TextStyle(color = labelColor)),
+                line = axisLine,
+                label = axisLabel,
                 valueFormatter = timeValueFormatter,
-                tick = rememberAxisTickComponent(fill = Fill(lineColor)),
-                guideline = rememberAxisGuidelineComponent(fill = Fill(lineColor)),
+                tick = axisTick,
+                guideline = axisGuideline,
                 itemPlacer = bottomAxisItemPlacer
             ),
             topAxis = HorizontalAxis.rememberTop(
-                line = rememberAxisLineComponent(fill = Fill(lineColor)),
-                label = rememberAxisLabelComponent(style = TextStyle(color = labelColor)),
+                line = axisLine,
+                label = axisLabel,
                 valueFormatter = topAxisValueFormatter,
                 tick = null,
                 guideline = null,

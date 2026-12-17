@@ -90,6 +90,27 @@ object ThresholdAlertEvaluator {
             )
         ) ?: return null
 
+        val (winStart, winEnd) = computeContiguousWindow(
+            timestamps = matches.map { it.timestampEpochMs },
+            peakTimestampMs = peak.timestampEpochMs
+        )
+        val matchedRule = when (config.rainMatchMode) {
+            RainMatchMode.BOTH -> String.format(
+                Locale.US,
+                "Threshold: ≥ %.1f mm/h & ≥ %d%% within 12h",
+                config.rainIntensityThresholdMmH,
+                config.rainProbThresholdPct
+            )
+            RainMatchMode.EITHER -> {
+                val intensityMet = (peak.precipitationIntensityMmH ?: -1.0) >= config.rainIntensityThresholdMmH
+                if (intensityMet) {
+                    String.format(Locale.US, "Threshold: ≥ %.1f mm/h within 12h", config.rainIntensityThresholdMmH)
+                } else {
+                    String.format(Locale.US, "Threshold: ≥ %d%% chance within 12h", config.rainProbThresholdPct)
+                }
+            }
+        }
+
         return ThresholdAlertTrigger(
             locationId = input.locationId,
             locationName = input.locationName,
@@ -98,7 +119,10 @@ object ThresholdAlertEvaluator {
             peakValue = peak.precipitationIntensityMmH?.takeIf { it.isFinite() } ?: 0.0,
             secondaryPeakValue = peak.precipitationProbPct?.takeIf { it.isFinite() },
             peakTimestampEpochMs = peak.timestampEpochMs,
-            isCurrent = peak.timestampEpochMs <= input.nowEpochMs
+            isCurrent = peak.timestampEpochMs <= input.nowEpochMs,
+            windowStartEpochMs = winStart,
+            windowEndEpochMs = winEnd,
+            matchedRuleText = matchedRule
         )
     }
 
@@ -131,6 +155,11 @@ object ThresholdAlertEvaluator {
             )
         ) ?: return null
 
+        val (winStart, winEnd) = computeContiguousWindow(
+            timestamps = candidates.map { it.timestampMs },
+            peakTimestampMs = peak.timestampMs
+        )
+
         return ThresholdAlertTrigger(
             locationId = input.locationId,
             locationName = input.locationName,
@@ -138,7 +167,10 @@ object ThresholdAlertEvaluator {
             modelName = input.forecastModelName,
             peakValue = peak.value,
             peakTimestampEpochMs = peak.timestampMs,
-            isCurrent = peak.isCurrent
+            isCurrent = peak.isCurrent,
+            windowStartEpochMs = winStart,
+            windowEndEpochMs = winEnd,
+            matchedRuleText = String.format(Locale.US, "Threshold: UV ≥ %.1f within 12h", config.uvThreshold)
         )
     }
 
@@ -198,6 +230,11 @@ object ThresholdAlertEvaluator {
             )
         ) ?: return null
 
+        val (winStart, winEnd) = computeContiguousWindow(
+            timestamps = candidates.map { it.timestampMs },
+            peakTimestampMs = peak.timestampMs
+        )
+
         return ThresholdAlertTrigger(
             locationId = input.locationId,
             locationName = input.locationName,
@@ -206,7 +243,10 @@ object ThresholdAlertEvaluator {
             peakValue = peak.value.toDouble(),
             peakTimestampEpochMs = peak.timestampMs,
             isCurrent = peak.isCurrent,
-            isLiveAqiStation = peak.isLive
+            isLiveAqiStation = peak.isLive,
+            windowStartEpochMs = winStart,
+            windowEndEpochMs = winEnd,
+            matchedRuleText = String.format(Locale.US, "Threshold: US AQI ≥ %d within 12h", config.aqiThresholdUs)
         )
     }
 
@@ -308,5 +348,89 @@ object ThresholdAlertEvaluator {
         } else {
             "${trigger.locationName} (${trigger.modelName}): $descriptor expected ($details) around $formattedTime — within 12h"
         }
+    }
+
+    fun formatCollapsedSummary(
+        trigger: ThresholdAlertTrigger,
+        peakTimeText: String,
+    ): String {
+        val descriptor = formatMetricDescriptor(trigger)
+        val details = formatPeakSummary(trigger).replace(", ", " · ")
+        return if (trigger.isCurrent) {
+            "$descriptor ($details) right now"
+        } else {
+            "$descriptor ($details) around $peakTimeText"
+        }
+    }
+
+    fun formatExpandedBody(
+        trigger: ThresholdAlertTrigger,
+        timeWindowText: String,
+    ): String {
+        val details = formatPeakSummary(trigger).replace(", ", " · ")
+        val lines = buildList {
+            add("Peak: $details ($timeWindowText)")
+            if (trigger.modelName.isNotBlank()) {
+                add("Source: ${trigger.modelName}")
+            }
+            if (trigger.matchedRuleText.isNotBlank()) {
+                add(trigger.matchedRuleText)
+            }
+        }
+        return lines.joinToString("\n")
+    }
+
+    fun computeNext12hPeaks(input: ThresholdEvaluationInput): Next12hPeakSnapshot {
+        val timeZone = TimeZone.getTimeZone(input.timeZoneId)
+        val windowStartMs = computeCurrentHourStartMs(input.nowEpochMs, timeZone)
+        val windowEndMs = input.nowEpochMs + WINDOW_HOURS * HOUR_MS
+        val inWindowPoints = input.hourlyPoints
+            .filter { it.timestampEpochMs in windowStartMs..windowEndMs }
+
+        val maxRainMmH = inWindowPoints
+            .mapNotNull { it.precipitationIntensityMmH?.takeIf { v -> v.isFinite() } }
+            .maxOrNull()
+        val maxRainProb = inWindowPoints
+            .mapNotNull { it.precipitationProbPct?.takeIf { v -> v.isFinite() }?.roundToInt() }
+            .maxOrNull()
+        val maxUv = (listOfNotNull(input.currentUvIndex?.takeIf { it.isFinite() }) +
+            inWindowPoints.mapNotNull { it.uvIndex?.takeIf { v -> v.isFinite() } })
+            .maxOrNull()
+        val maxAqi = (listOfNotNull(input.currentUsAqi, input.liveNearbyUsAqi) +
+            inWindowPoints.mapNotNull { it.usAqi })
+            .maxOrNull()
+
+        return Next12hPeakSnapshot(
+            maxRainMmH = maxRainMmH,
+            maxRainProbPct = maxRainProb,
+            maxUv = maxUv,
+            maxUsAqi = maxAqi,
+            forecastModelName = input.forecastModelName,
+            aqiModelName = input.aqiModelName,
+            hasWeatherData = input.hourlyPoints.isNotEmpty() || input.currentUvIndex != null || input.currentUsAqi != null
+        )
+    }
+
+    internal fun computeContiguousWindow(
+        timestamps: List<Long>,
+        peakTimestampMs: Long,
+        gapToleranceMs: Long = 90L * 60_000L,
+    ): Pair<Long, Long> {
+        if (timestamps.isEmpty()) return peakTimestampMs to peakTimestampMs
+        val sorted = timestamps.distinct().sorted()
+        val peakIdx = sorted.indexOf(peakTimestampMs)
+        if (peakIdx < 0) return peakTimestampMs to peakTimestampMs
+
+        var startIdx = peakIdx
+        while (startIdx > 0 && sorted[startIdx] - sorted[startIdx - 1] <= gapToleranceMs) {
+            startIdx--
+        }
+        var endIdx = peakIdx
+        while (endIdx < sorted.lastIndex && sorted[endIdx + 1] - sorted[endIdx] <= gapToleranceMs) {
+            endIdx++
+        }
+        val winStart = sorted[startIdx]
+        val winEnd = if (sorted[endIdx] > winStart) sorted[endIdx] else winStart + HOUR_MS
+        return winStart to winEnd
     }
 }

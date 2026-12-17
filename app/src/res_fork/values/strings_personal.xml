@@ -125,6 +125,7 @@
     <string name="personal_spread_error" translatable="false">Unable to load forecast spread right now.</string>
     <string name="personal_spread_retry" translatable="false">Retry</string>
     <string name="personal_spread_unavailable_day" translatable="false">Ensemble spread is available for the next 7 days.</string>
+    <string name="personal_spread_precip_all_zero" translatable="false">All %1$d ensemble members predict 0 mm</string>
 
     <!-- Active Model Indicator Pill -->
     <string name="personal_model_indicator_single" translatable="false">Model: %1$s</string>
@@ -217,12 +218,36 @@
     <string name="personal_alerts_channel_settings_summary" translatable="false">Customize sound, vibration, and priority for Threshold Alerts (12h)</string>
     <string name="personal_alerts_test_button_title" translatable="false">Test Notification</string>
     <string name="personal_alerts_test_button_summary" translatable="false">Send a sample 12-hour alert for %1$s</string>
-    <string name="personal_alerts_test_sent" translatable="false">Test notification sent</string>
+    <string name="personal_alerts_test_sent" translatable="false">Sample preview notification sent</string>
     <string name="personal_alerts_test_permission_needed" translatable="false">Notification permission is required to post alerts</string>
-    <string name="personal_alerts_notif_title_rain" translatable="false">Rain Alert · %1$s</string>
-    <string name="personal_alerts_notif_title_uv" translatable="false">UV Alert · %1$s</string>
-    <string name="personal_alerts_notif_title_aqi" translatable="false">Air Quality Alert · %1$s</string>
-    <string name="personal_alerts_notif_title_test" translatable="false">Test Alert · %1$s</string>
+    <string name="personal_alerts_notif_title_rain" translatable="false">🌧️ Rain Alert · %1$s</string>
+    <string name="personal_alerts_notif_title_uv" translatable="false">☀️ UV Alert · %1$s</string>
+    <string name="personal_alerts_notif_title_aqi" translatable="false">😷 Air Quality Alert · %1$s</string>
+    <string name="personal_alerts_notif_title_test" translatable="false">🌧️ Rain Alert · %1$s (Preview)</string>
     <string name="personal_alerts_notif_body_future" translatable="false">%1$s (%2$s): %3$s expected (%4$s) around %5$s — within 12h</string>
     <string name="personal_alerts_notif_body_now" translatable="false">%1$s (%2$s): %3$s right now (%4$s)</string>
+    <string name="personal_alerts_time_now" translatable="false">Now</string>
+    <string name="personal_alerts_status_card_title" translatable="false">Live Alert Status</string>
+    <string name="personal_alerts_perm_allowed" translatable="false">Notifications allowed</string>
+    <string name="personal_alerts_perm_denied" translatable="false">Notifications blocked</string>
+    <string name="personal_alerts_perm_allow_btn" translatable="false">Allow</string>
+    <string name="personal_alerts_last_check_never" translatable="false">No background check recorded yet</string>
+    <string name="personal_alerts_last_check_just_now" translatable="false">Last checked just now</string>
+    <string name="personal_alerts_last_check_min_ago" translatable="false">Last checked %1$d min ago</string>
+    <string name="personal_alerts_last_check_hr_ago" translatable="false">Last checked %1$d hr ago</string>
+    <string name="personal_alerts_next_12h_peaks_label" translatable="false">Next 12h peaks for %1$s</string>
+    <string name="personal_alerts_next_12h_no_data" translatable="false">No cached forecast yet — pull to refresh on Home first</string>
+    <string name="personal_alerts_run_live_check" translatable="false">Run Live Check Now</string>
+    <string name="personal_alerts_running_live_check" translatable="false">Checking…</string>
+    <string name="personal_alerts_send_preview" translatable="false">Send Sample Preview</string>
+    <string name="personal_alerts_rain_explain" translatable="false">Get alerted when rain intensity or rain chance spikes in the next 12 hours.</string>
+    <string name="personal_alerts_rain_preset_light" translatable="false">Light (2 mm/h)</string>
+    <string name="personal_alerts_rain_preset_moderate" translatable="false">Moderate (5 mm/h)</string>
+    <string name="personal_alerts_rain_preset_heavy" translatable="false">Heavy (10 mm/h)</string>
+    <string name="personal_alerts_uv_explain" translatable="false">Get alerted when UV reaches sun-protection levels in the next 12 hours.</string>
+    <string name="personal_alerts_uv_scale_hints" translatable="false">6 High · 8 Very High · 11 Extreme</string>
+    <string name="personal_alerts_aqi_explain" translatable="false">Uses US AQI scale (0–500) across forecast and nearby live stations.</string>
+    <string name="personal_alerts_aqi_scale_hints" translatable="false">50 Moderate · 100 Sensitive · 150 Unhealthy</string>
+    <string name="personal_alerts_cooldown_card_title" translatable="false">Quiet Repeat Cooldown</string>
+    <string name="personal_alerts_cooldown_explain" translatable="false">Avoid repeat alerts for the same event.</string>
 </resources>

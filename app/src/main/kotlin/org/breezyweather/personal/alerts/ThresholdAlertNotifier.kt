@@ -24,6 +24,7 @@ object ThresholdAlertNotifier {
 
     const val CHANNEL_ID = "threshold_alerts_12h"
     private const val DEFAULT_GROUP_ID = "group_breezy_weather"
+    private const val GROUP_KEY_THRESHOLD_ALERTS = "breezy_solace_threshold_alerts_group"
     private const val ID_BASE = 41000
     private const val ID_RANGE = 8000
     private const val ID_TEST = 49999
@@ -55,31 +56,14 @@ object ThresholdAlertNotifier {
         if (!hasNotificationPermission(context)) return false
         createChannel(context)
 
-        val timeText = Date(trigger.peakTimestampEpochMs).getFormattedTime(
+        val peakTimeText = Date(trigger.peakTimestampEpochMs).getFormattedTime(
             location = location,
             context = context,
             twelveHour = context.is12Hour
         )
-        val descriptor = ThresholdAlertEvaluator.formatMetricDescriptor(trigger)
-        val details = ThresholdAlertEvaluator.formatPeakSummary(trigger)
-        val body = if (trigger.isCurrent) {
-            context.getString(
-                R.string.personal_alerts_notif_body_now,
-                trigger.locationName,
-                trigger.modelName,
-                descriptor,
-                details
-            )
-        } else {
-            context.getString(
-                R.string.personal_alerts_notif_body_future,
-                trigger.locationName,
-                trigger.modelName,
-                descriptor,
-                details,
-                timeText
-            )
-        }
+        val timeWindowText = formatTimeWindow(context, location, trigger, peakTimeText)
+        val collapsedSummary = ThresholdAlertEvaluator.formatCollapsedSummary(trigger, peakTimeText)
+        val expandedBody = ThresholdAlertEvaluator.formatExpandedBody(trigger, timeWindowText)
 
         val titleRes = when (trigger.metricType) {
             ThresholdMetricType.RAIN -> R.string.personal_alerts_notif_title_rain
@@ -104,9 +88,13 @@ object ThresholdAlertNotifier {
             setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             setSmallIcon(iconRes)
             setContentTitle(context.getString(titleRes, trigger.locationName))
-            setSubText(trigger.modelName)
-            setContentText(body)
-            setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            setContentText(collapsedSummary)
+            setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText(expandedBody)
+            )
+            setGroup(GROUP_KEY_THRESHOLD_ALERTS)
+            setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_ALL)
             setAutoCancel(true)
             setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
             setContentIntent(pendingIntent)
@@ -124,8 +112,9 @@ object ThresholdAlertNotifier {
         if (!hasNotificationPermission(context)) return false
         createChannel(context)
 
-        val placeName = location?.getPlace(context) ?: "Sto. Tomas"
+        val placeName = location?.getPlace(context) ?: "Santo Tomas"
         val samplePeakTs = System.currentTimeMillis() + 3L * ThresholdAlertEvaluator.HOUR_MS
+        val sampleEndTs = samplePeakTs + 2L * ThresholdAlertEvaluator.HOUR_MS
         val sampleTrigger = ThresholdAlertTrigger(
             locationId = location?.formattedId ?: "test",
             locationName = placeName,
@@ -134,21 +123,20 @@ object ThresholdAlertNotifier {
             peakValue = 12.4,
             secondaryPeakValue = 85.0,
             peakTimestampEpochMs = samplePeakTs,
-            isCurrent = false
+            isCurrent = false,
+            windowStartEpochMs = samplePeakTs,
+            windowEndEpochMs = sampleEndTs,
+            matchedRuleText = "Threshold: ≥ 5.0 mm/h within 12h"
         )
-        val timeText = Date(samplePeakTs).getFormattedTime(
+        val peakTimeText = Date(samplePeakTs).getFormattedTime(
             location = location,
             context = context,
             twelveHour = context.is12Hour
         )
-        val body = context.getString(
-            R.string.personal_alerts_notif_body_future,
-            sampleTrigger.locationName,
-            sampleTrigger.modelName,
-            ThresholdAlertEvaluator.formatMetricDescriptor(sampleTrigger),
-            ThresholdAlertEvaluator.formatPeakSummary(sampleTrigger),
-            timeText
-        )
+        val timeWindowText = formatTimeWindow(context, location, sampleTrigger, peakTimeText)
+        val collapsedSummary = ThresholdAlertEvaluator.formatCollapsedSummary(sampleTrigger, peakTimeText)
+        val expandedBody = ThresholdAlertEvaluator.formatExpandedBody(sampleTrigger, timeWindowText)
+
         val pendingIntent = PendingIntent.getActivity(
             context,
             ID_TEST,
@@ -160,9 +148,13 @@ object ThresholdAlertNotifier {
             setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             setSmallIcon(R.drawable.ic_precipitation)
             setContentTitle(context.getString(R.string.personal_alerts_notif_title_test, placeName))
-            setSubText(modelName)
-            setContentText(body)
-            setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            setContentText(collapsedSummary)
+            setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText(expandedBody)
+            )
+            setGroup(GROUP_KEY_THRESHOLD_ALERTS)
+            setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_ALL)
             setAutoCancel(true)
             setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
             setContentIntent(pendingIntent)
@@ -170,6 +162,30 @@ object ThresholdAlertNotifier {
 
         context.notify(ID_TEST, notification)
         return true
+    }
+
+    private fun formatTimeWindow(
+        context: Context,
+        location: Location?,
+        trigger: ThresholdAlertTrigger,
+        peakTimeText: String,
+    ): String {
+        if (trigger.isCurrent) return context.getString(R.string.personal_alerts_time_now)
+        return if (trigger.windowEndEpochMs > trigger.windowStartEpochMs) {
+            val startText = Date(trigger.windowStartEpochMs).getFormattedTime(
+                location = location,
+                context = context,
+                twelveHour = context.is12Hour
+            )
+            val endText = Date(trigger.windowEndEpochMs).getFormattedTime(
+                location = location,
+                context = context,
+                twelveHour = context.is12Hour
+            )
+            "$startText – $endText"
+        } else {
+            peakTimeText
+        }
     }
 
     internal fun notificationId(locationId: String, metricType: ThresholdMetricType): Int {

@@ -48,14 +48,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.colorResource
@@ -79,14 +76,11 @@ import com.patrykandpatrick.vico.compose.cartesian.axis.rememberAxisLineComponen
 import com.patrykandpatrick.vico.compose.cartesian.axis.rememberAxisTickComponent
 import com.patrykandpatrick.vico.compose.cartesian.data.CartesianChartModelProducer
 import com.patrykandpatrick.vico.compose.cartesian.data.CartesianLayerRangeProvider
-import com.patrykandpatrick.vico.compose.cartesian.data.CartesianValueFormatter
 import com.patrykandpatrick.vico.compose.cartesian.data.lineModel
 import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLine
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
-import com.patrykandpatrick.vico.compose.cartesian.marker.CartesianMarker
 import com.patrykandpatrick.vico.compose.cartesian.marker.CartesianMarkerController
-import com.patrykandpatrick.vico.compose.cartesian.marker.CartesianMarkerVisibilityListener
 import com.patrykandpatrick.vico.compose.cartesian.marker.DefaultCartesianMarker
 import com.patrykandpatrick.vico.compose.cartesian.marker.rememberDefaultCartesianMarker
 import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
@@ -108,6 +102,11 @@ import org.breezyweather.common.extensions.setSystemBarStyle
 import org.breezyweather.common.extensions.windowHeightInDp
 import org.breezyweather.domain.location.model.getPlace
 import org.breezyweather.domain.settings.SettingsManager
+import org.breezyweather.personal.ui.common.ChartScrubHolder
+import org.breezyweather.personal.ui.common.rememberCachedCartesianValueFormatter
+import org.breezyweather.personal.ui.common.rememberChartScrubHolder
+import org.breezyweather.personal.ui.common.rememberIndexedMarkerListener
+import org.breezyweather.personal.ui.common.snapTimestampToIndex
 import org.breezyweather.ui.common.widgets.Material3Scaffold
 import org.breezyweather.ui.common.widgets.insets.BWCenterAlignedTopAppBar
 import org.breezyweather.ui.theme.ThemeManager
@@ -627,7 +626,7 @@ private fun ComparisonChartCard(
         drawableSeries.isNotEmpty() && snapshot.windowEndMs > snapshot.windowStartMs
     }
 
-    val scrubbedSlotState = remember(snapshot) { mutableStateOf<Long?>(null) }
+    val scrubHolder = rememberChartScrubHolder(snapshot)
 
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -642,7 +641,8 @@ private fun ComparisonChartCard(
             ScrubReadoutBanner(
                 location = location,
                 horizon = horizon,
-                scrubbedSlotProvider = { scrubbedSlotState.value },
+                canonicalSlotsMs = snapshot.canonicalSlotsMs,
+                scrubHolder = scrubHolder,
                 activeSeries = activeSeries,
                 palette = palette,
                 convert = convertFromCanonical,
@@ -728,52 +728,33 @@ private fun ComparisonChartCard(
                     if (isLightTheme) R.color.colorTextGrey else R.color.colorTextGrey2nd
                 )
 
-                val markerVisibilityListener = remember(snapshot) {
-                    object : CartesianMarkerVisibilityListener {
-                        private var lastSnappedSlot: Long? = null
+                val markerVisibilityListener = rememberIndexedMarkerListener(
+                    timestamps = snapshot.canonicalSlotsMs,
+                    scrubHolder = scrubHolder
+                )
 
-                        override fun onShown(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                            val rawX = targets.firstOrNull()?.x?.toLong()
-                            val snapped = rawX?.let { x ->
-                                snapshot.canonicalSlotsMs.minByOrNull { abs(it - x) }
-                            }
-                            if (snapped != lastSnappedSlot) {
-                                lastSnappedSlot = snapped
-                                scrubbedSlotState.value = snapped
-                            }
-                        }
-
-                        override fun onUpdated(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                            onShown(marker, targets)
-                        }
-
-                        override fun onHidden(marker: CartesianMarker) {
-                            if (lastSnappedSlot != null) {
-                                lastSnappedSlot = null
-                                scrubbedSlotState.value = null
-                            }
-                        }
-                    }
-                }
-
-                val timeValueFormatter = remember(location, context, horizon) {
-                    CartesianValueFormatter { _, value, _ ->
-                        if (!value.isFinite()) {
-                            ""
+                val is12Hour = context.is12Hour
+                val slotMarkerLabels = remember(snapshot.canonicalSlotsMs, location, horizon, is12Hour) {
+                    snapshot.canonicalSlotsMs.map { ts ->
+                        val d = Date(ts)
+                        if (horizon == CompareHorizon.HOURS_48) {
+                            "${d.getWeek(location, context)} · ${d.getFormattedTime(location, context, is12Hour)}"
                         } else {
-                            val date = Date(value.toLong())
-                            if (horizon == CompareHorizon.HOURS_48) {
-                                "${date.getWeek(location, context)} ${date.getFormattedTime(location, context, context.is12Hour)}"
-                            } else {
-                                date.getFormattedTime(location, context, context.is12Hour)
-                            }
+                            d.getFormattedTime(location, context, is12Hour)
                         }
                     }
                 }
-                val endAxisValueFormatter = remember(formatDisplayValue) {
-                    CartesianValueFormatter { _, value, _ ->
-                        if (value.isFinite()) formatDisplayValue(value) else ""
+
+                val timeValueFormatter = rememberCachedCartesianValueFormatter(location.timeZone, horizon, is12Hour) { value ->
+                    val date = Date(value.toLong())
+                    if (horizon == CompareHorizon.HOURS_48) {
+                        "${date.getWeek(location, context)} ${date.getFormattedTime(location, context, is12Hour)}"
+                    } else {
+                        date.getFormattedTime(location, context, is12Hour)
                     }
+                }
+                val endAxisValueFormatter = rememberCachedCartesianValueFormatter(formatDisplayValue) { value ->
+                    formatDisplayValue(value)
                 }
                 val rangeProvider = remember(snapshot.windowStartMs, snapshot.windowEndMs, minY, maxY) {
                     CartesianLayerRangeProvider.fixed(
@@ -784,16 +765,19 @@ private fun ComparisonChartCard(
                     )
                 }
 
+                val primaryColor = MaterialTheme.colorScheme.primary
+                val onPrimaryColor = MaterialTheme.colorScheme.onPrimary
                 val marker = rememberDefaultCartesianMarker(
                     label = rememberTextComponent(
-                        style = TextStyle(
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            textAlign = TextAlign.Center
-                        ),
+                        style = remember(onPrimaryColor) {
+                            TextStyle(
+                                color = onPrimaryColor,
+                                textAlign = TextAlign.Center
+                            )
+                        },
                         background = rememberShapeComponent(
-                            fill = Fill(MaterialTheme.colorScheme.primary),
-                            shape = RoundedCornerShape(50),
-                            shadows = listOf(Shadow(radius = 4.dp, spread = 2.dp))
+                            fill = remember(primaryColor) { Fill(primaryColor) },
+                            shape = remember { RoundedCornerShape(50) }
                         ),
                         padding = Insets(
                             dimensionResource(R.dimen.normal_margin),
@@ -801,25 +785,23 @@ private fun ComparisonChartCard(
                         ),
                         minWidth = TextComponent.MinWidth.fixed(40.dp)
                     ),
-                    guideline = rememberLineComponent(fill = Fill(labelColor)),
-                    valueFormatter = remember(location, context) {
+                    guideline = rememberLineComponent(fill = remember(labelColor) { Fill(labelColor) }),
+                    valueFormatter = remember(snapshot.canonicalSlotsMs, slotMarkerLabels) {
                         DefaultCartesianMarker.ValueFormatter { _, targets ->
                             val x = targets.firstOrNull()?.x?.takeIf { it.isFinite() }?.toLong()
-                            if (x != null) {
-                                val d = Date(x)
-                                "${d.getWeek(location, context)} · ${d.getFormattedTime(location, context, context.is12Hour)}"
-                            } else {
-                                ""
-                            }
+                                ?: return@ValueFormatter ""
+                            val idx = snapTimestampToIndex(snapshot.canonicalSlotsMs, x)
+                            slotMarkerLabels.getOrNull(idx) ?: ""
                         }
                     }
                 )
 
+                val lineStroke = remember { LineCartesianLayer.LineStroke.Continuous(3.dp) }
                 val paletteLines = palette.map { seriesColor ->
                     LineCartesianLayer.rememberLine(
-                        fill = LineCartesianLayer.LineFill.single(Fill(seriesColor)),
+                        fill = remember(seriesColor) { LineCartesianLayer.LineFill.single(Fill(seriesColor)) },
                         areaFill = null,
-                        stroke = LineCartesianLayer.LineStroke.Continuous(3.dp),
+                        stroke = lineStroke,
                         interpolator = LineCartesianLayer.Interpolator.Sharp
                     )
                 }
@@ -828,34 +810,45 @@ private fun ComparisonChartCard(
                         paletteLines[seriesData.colorIndex % paletteLines.size]
                     }
                 }
+                val lineProvider = remember(activeLines) {
+                    LineCartesianLayer.LineProvider.series(activeLines)
+                }
+                val lineFillObj = remember(lineColor) { Fill(lineColor) }
+                val labelTextStyle = remember(labelColor) { TextStyle(color = labelColor) }
+                val axisLine = rememberAxisLineComponent(fill = lineFillObj)
+                val axisLabel = rememberAxisLabelComponent(style = labelTextStyle)
+                val axisTick = rememberAxisTickComponent(fill = lineFillObj)
+                val axisGuideline = rememberAxisGuidelineComponent(fill = lineFillObj)
+                val endAxisItemPlacer = remember(yStep) { VerticalAxis.ItemPlacer.step({ yStep }) }
+                val bottomAxisItemPlacer = remember(snapshot.windowStartMs, horizon) {
+                    CompareTimeAxisItemPlacer(
+                        windowStartMs = snapshot.windowStartMs,
+                        horizonHours = horizon.hours
+                    )
+                }
 
                 CartesianChartHost(
                     chart = rememberCartesianChart(
                         rememberLineCartesianLayer(
-                            lineProvider = LineCartesianLayer.LineProvider.series(activeLines),
+                            lineProvider = lineProvider,
                             rangeProvider = rangeProvider,
                             verticalAxisPosition = Axis.Position.Vertical.End
                         ),
                         endAxis = VerticalAxis.rememberEnd(
-                            line = rememberAxisLineComponent(fill = Fill(lineColor)),
-                            label = rememberAxisLabelComponent(style = TextStyle(color = labelColor)),
+                            line = axisLine,
+                            label = axisLabel,
                             valueFormatter = endAxisValueFormatter,
-                            tick = rememberAxisTickComponent(fill = Fill(lineColor)),
-                            guideline = rememberAxisGuidelineComponent(fill = Fill(lineColor)),
-                            itemPlacer = remember(yStep) { VerticalAxis.ItemPlacer.step({ yStep }) }
+                            tick = axisTick,
+                            guideline = axisGuideline,
+                            itemPlacer = endAxisItemPlacer
                         ),
                         bottomAxis = HorizontalAxis.rememberBottom(
-                            line = rememberAxisLineComponent(fill = Fill(lineColor)),
-                            label = rememberAxisLabelComponent(style = TextStyle(color = labelColor)),
+                            line = axisLine,
+                            label = axisLabel,
                             valueFormatter = timeValueFormatter,
-                            tick = rememberAxisTickComponent(fill = Fill(lineColor)),
-                            guideline = rememberAxisGuidelineComponent(fill = Fill(lineColor)),
-                            itemPlacer = remember(snapshot.windowStartMs, horizon) {
-                                CompareTimeAxisItemPlacer(
-                                    windowStartMs = snapshot.windowStartMs,
-                                    horizonHours = horizon.hours
-                                )
-                            }
+                            tick = axisTick,
+                            guideline = axisGuideline,
+                            itemPlacer = bottomAxisItemPlacer
                         ),
                         marker = marker,
                         markerVisibilityListener = markerVisibilityListener,
@@ -928,14 +921,16 @@ private fun ComparisonChartCard(
 private fun ScrubReadoutBanner(
     location: Location,
     horizon: CompareHorizon,
-    scrubbedSlotProvider: () -> Long?,
+    canonicalSlotsMs: List<Long>,
+    scrubHolder: ChartScrubHolder,
     activeSeries: List<AlignedModelSeries>,
     palette: List<Color>,
     convert: (Double) -> Double,
     formatDisplayValue: (Double) -> String,
 ) {
     val context = LocalContext.current
-    val scrubbedSlotMs = scrubbedSlotProvider()
+    val activeIdx = scrubHolder.activeIndex
+    val scrubbedSlotMs = canonicalSlotsMs.getOrNull(activeIdx)
     if (scrubbedSlotMs == null) {
         Text(
             text = stringResource(R.string.personal_compare_scrub_hint),

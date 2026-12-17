@@ -50,60 +50,38 @@ class ThresholdAlertRunner @Inject constructor(
         updatedLocations: List<Location>,
         nowEpochMs: Long = System.currentTimeMillis(),
     ) {
-        if (!ThresholdAlertNotifier.hasNotificationPermission(context)) return
+        if (!ThresholdAlertNotifier.hasNotificationPermission(context)) {
+            store.saveLastCheckStatus(nowEpochMs, "Skipped: notification permission needed")
+            return
+        }
+
+        var checkedLocations = 0
+        var postedCount = 0
+        var suppressedCount = 0
 
         for (location in updatedLocations) {
             val config = store.getConfig(location.formattedId)
             if (!config.enabled) continue
 
-            val weather = location.weather ?: continue
-            val forecastModelName = resolveSourceDisplayName(location.forecastSource)
-            val aqiModelName = resolveSourceDisplayName(location.airQualitySource ?: location.forecastSource)
+            val input = buildEvaluationInput(
+                location = location,
+                includeLiveAqi = config.aqiEnabled && config.includeLiveNearbyAqi,
+                nowEpochMs = nowEpochMs
+            ) ?: continue
 
-            val liveStation = if (config.aqiEnabled && config.includeLiveNearbyAqi && location.isUsable) {
-                withTimeoutOrNull(LIVE_AQI_TIMEOUT_MS) {
-                    runCatching {
-                        liveAqiRepository.getLiveAqi(
-                            latitude = location.latitude,
-                            longitude = location.longitude,
-                            forceRefresh = false
-                        ).nearestStation
-                    }.getOrNull()
-                }
-            } else {
-                null
-            }
-
-            val input = ThresholdEvaluationInput(
-                locationId = location.formattedId,
-                locationName = location.getPlace(context),
-                forecastModelName = forecastModelName,
-                aqiModelName = aqiModelName,
-                timeZoneId = location.timeZone.id,
-                nowEpochMs = nowEpochMs,
-                currentUvIndex = weather.current?.uV?.index,
-                currentUsAqi = weather.current?.airQuality?.let { UsAqiCalculator.computeUsAqi(it) },
-                liveNearbyUsAqi = liveStation?.let { UsAqiCalculator.fromLiveStation(it) },
-                liveNearbyStationName = liveStation?.stationName,
-                hourlyPoints = weather.hourlyForecast.map { hourly ->
-                    HourlyAlertPoint(
-                        timestampEpochMs = hourly.date.time,
-                        precipitationProbPct = hourly.precipitationProbability?.total?.inPercent,
-                        precipitationIntensityMmH = hourly.precipitation?.total?.inMillimeters,
-                        uvIndex = hourly.uV?.index,
-                        usAqi = hourly.airQuality?.let { UsAqiCalculator.computeUsAqi(it) }
-                    )
-                }
-            )
-
+            checkedLocations++
             val triggers = ThresholdAlertEvaluator.evaluate(input, config) { metric ->
                 store.getCooldownRecord(location.formattedId, metric)
             }
 
             for (trigger in triggers) {
-                if (trigger.suppressedByCooldown) continue
+                if (trigger.suppressedByCooldown) {
+                    suppressedCount++
+                    continue
+                }
                 val posted = ThresholdAlertNotifier.notifyTrigger(context, location, trigger)
                 if (posted) {
+                    postedCount++
                     store.saveCooldownRecord(
                         locationId = location.formattedId,
                         metric = trigger.metricType,
@@ -117,6 +95,155 @@ class ThresholdAlertRunner @Inject constructor(
                 }
             }
         }
+
+        if (checkedLocations > 0) {
+            val summary = when {
+                postedCount > 0 -> "Checked $checkedLocations location(s) · $postedCount alert(s) sent"
+                suppressedCount > 0 -> "Checked $checkedLocations location(s) · $suppressedCount in cooldown"
+                else -> "Checked $checkedLocations location(s) · All clear"
+            }
+            store.saveLastCheckStatus(nowEpochMs, summary)
+        }
+    }
+
+    suspend fun loadNext12hPeaks(
+        location: Location,
+        includeLiveAqi: Boolean = true,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): Next12hPeakSnapshot {
+        val input = buildEvaluationInput(
+            location = location,
+            includeLiveAqi = includeLiveAqi,
+            nowEpochMs = nowEpochMs
+        )
+        return if (input != null) {
+            ThresholdAlertEvaluator.computeNext12hPeaks(input)
+        } else {
+            Next12hPeakSnapshot(
+                forecastModelName = resolveSourceDisplayName(location.forecastSource),
+                aqiModelName = resolveSourceDisplayName(location.airQualitySource ?: location.forecastSource),
+                hasWeatherData = false
+            )
+        }
+    }
+
+    suspend fun runLiveCheckNow(
+        location: Location,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): LiveAlertCheckResult {
+        val config = store.getConfig(location.formattedId)
+        val input = buildEvaluationInput(
+            location = location,
+            includeLiveAqi = config.aqiEnabled && config.includeLiveNearbyAqi,
+            nowEpochMs = nowEpochMs
+        )
+        if (input == null) {
+            val emptyPeaks = Next12hPeakSnapshot(
+                forecastModelName = resolveSourceDisplayName(location.forecastSource),
+                aqiModelName = resolveSourceDisplayName(location.airQualitySource ?: location.forecastSource),
+                hasWeatherData = false
+            )
+            val summary = "No cached weather data yet — refresh home screen first"
+            store.saveLastCheckStatus(nowEpochMs, summary)
+            return LiveAlertCheckResult(
+                peaks = emptyPeaks,
+                triggers = emptyList(),
+                postedCount = 0,
+                summary = summary,
+                checkedAtEpochMs = nowEpochMs
+            )
+        }
+
+        val peaks = ThresholdAlertEvaluator.computeNext12hPeaks(input)
+        if (!ThresholdAlertNotifier.hasNotificationPermission(context)) {
+            val summary = "Notification permission needed to post alerts"
+            store.saveLastCheckStatus(nowEpochMs, summary)
+            return LiveAlertCheckResult(
+                peaks = peaks,
+                triggers = emptyList(),
+                postedCount = 0,
+                summary = summary,
+                checkedAtEpochMs = nowEpochMs,
+                permissionDenied = true
+            )
+        }
+
+        // Evaluate the user's configured thresholds even if master switch is currently off or in cooldown
+        val triggers = ThresholdAlertEvaluator.evaluate(
+            input = input,
+            config = config.copy(enabled = true),
+            cooldownLookup = { null }
+        )
+
+        var postedCount = 0
+        for (trigger in triggers) {
+            if (ThresholdAlertNotifier.notifyTrigger(context, location, trigger)) {
+                postedCount++
+            }
+        }
+
+        val summary = if (postedCount > 0) {
+            "Live check: $postedCount alert(s) triggered for ${input.locationName}"
+        } else {
+            "Live check: all clear for ${input.locationName} (next 12h)"
+        }
+        store.saveLastCheckStatus(nowEpochMs, summary)
+
+        return LiveAlertCheckResult(
+            peaks = peaks,
+            triggers = triggers,
+            postedCount = postedCount,
+            summary = summary,
+            checkedAtEpochMs = nowEpochMs
+        )
+    }
+
+    private suspend fun buildEvaluationInput(
+        location: Location,
+        includeLiveAqi: Boolean,
+        nowEpochMs: Long,
+    ): ThresholdEvaluationInput? {
+        val weather = location.weather
+            ?: weatherRepository.getWeatherByLocationId(location.formattedId)
+            ?: return null
+        val forecastModelName = resolveSourceDisplayName(location.forecastSource)
+        val aqiModelName = resolveSourceDisplayName(location.airQualitySource ?: location.forecastSource)
+
+        val liveStation = if (includeLiveAqi && location.isUsable) {
+            withTimeoutOrNull(LIVE_AQI_TIMEOUT_MS) {
+                runCatching {
+                    liveAqiRepository.getLiveAqi(
+                        latitude = location.latitude,
+                        longitude = location.longitude,
+                        forceRefresh = false
+                    ).nearestStation
+                }.getOrNull()
+            }
+        } else {
+            null
+        }
+
+        return ThresholdEvaluationInput(
+            locationId = location.formattedId,
+            locationName = location.getPlace(context),
+            forecastModelName = forecastModelName,
+            aqiModelName = aqiModelName,
+            timeZoneId = location.timeZone.id,
+            nowEpochMs = nowEpochMs,
+            currentUvIndex = weather.current?.uV?.index,
+            currentUsAqi = weather.current?.airQuality?.let { UsAqiCalculator.computeUsAqi(it) },
+            liveNearbyUsAqi = liveStation?.let { UsAqiCalculator.fromLiveStation(it) },
+            liveNearbyStationName = liveStation?.stationName,
+            hourlyPoints = weather.hourlyForecast.map { hourly ->
+                HourlyAlertPoint(
+                    timestampEpochMs = hourly.date.time,
+                    precipitationProbPct = hourly.precipitationProbability?.total?.inPercent,
+                    precipitationIntensityMmH = hourly.precipitation?.total?.inMillimeters,
+                    uvIndex = hourly.uV?.index,
+                    usAqi = hourly.airQuality?.let { UsAqiCalculator.computeUsAqi(it) }
+                )
+            }
+        )
     }
 
     fun resolveSourceDisplayName(sourceId: String): String {

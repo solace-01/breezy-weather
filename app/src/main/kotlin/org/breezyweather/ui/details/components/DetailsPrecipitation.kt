@@ -75,7 +75,9 @@ import org.breezyweather.common.utils.UnitUtils
 import org.breezyweather.domain.settings.SettingsManager
 // --- PERSONAL FORK HOOKUP ---
 import org.breezyweather.personal.ui.common.ModelIndicatorChip
-import org.breezyweather.personal.ui.common.rememberDeduplicatedMarkerListener
+import org.breezyweather.personal.ui.common.ScrubbedHeaderSlot
+import org.breezyweather.personal.ui.common.rememberChartScrubHolder
+import org.breezyweather.personal.ui.common.rememberIndexedMarkerListener
 import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadChartHost
 import org.breezyweather.personal.ui.uncertainty.SpreadMetric
 // --- END PERSONAL FORK HOOKUP ---
@@ -107,13 +109,11 @@ fun DetailsPrecipitation(
             }
         }.toImmutableMap()
     }
-    val activeQuantityItemState = remember {
-        mutableStateOf<Pair<Date, Precipitation>?>(null)
-    }
-    val quantityMarkerVisibilityListener = rememberDeduplicatedMarkerListener(
-        mappedValues = mappedQuantityValues,
-        activeItemState = activeQuantityItemState
-    )
+    // --- PERSONAL FORK HOOKUP ---
+    val quantityScrubKeys = remember(mappedQuantityValues) { mappedQuantityValues.keys.toList() }
+    val quantityScrubHolder = rememberChartScrubHolder(quantityScrubKeys)
+    val quantityMarkerVisibilityListener = rememberIndexedMarkerListener(quantityScrubKeys, quantityScrubHolder)
+    // --- END PERSONAL FORK HOOKUP ---
 
     val mappedProbabilityValues = remember(hourlyList) {
         buildMap(hourlyList.size) {
@@ -123,11 +123,11 @@ fun DetailsPrecipitation(
             }
         }.toImmutableMap()
     }
-    val activeProbabilityItemState = remember { mutableStateOf<Pair<Date, Ratio>?>(null) }
-    val probabilityMarkerVisibilityListener = rememberDeduplicatedMarkerListener(
-        mappedValues = mappedProbabilityValues,
-        activeItemState = activeProbabilityItemState
-    )
+    // --- PERSONAL FORK HOOKUP ---
+    val probScrubKeys = remember(mappedProbabilityValues) { mappedProbabilityValues.keys.toList() }
+    val probScrubHolder = rememberChartScrubHolder(probScrubKeys)
+    val probabilityMarkerVisibilityListener = rememberIndexedMarkerListener(probScrubKeys, probScrubHolder)
+    // --- END PERSONAL FORK HOOKUP ---
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -142,7 +142,14 @@ fun DetailsPrecipitation(
         }
         // --- END PERSONAL FORK HOOKUP ---
         item {
-            PrecipitationHeader(location, daily, activeQuantityItemState.value)
+            // --- PERSONAL FORK HOOKUP ---
+            ScrubbedHeaderSlot(quantityScrubHolder) { idx ->
+                val activeQty = quantityScrubKeys.getOrNull(idx)?.let { ts ->
+                    mappedQuantityValues[ts]?.let { Date(ts) to it }
+                }
+                PrecipitationHeader(location, daily, activeQty)
+            }
+            // --- END PERSONAL FORK HOOKUP ---
         }
         item {
             Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))
@@ -185,7 +192,14 @@ fun DetailsPrecipitation(
                 Spacer(modifier = Modifier.height(dimensionResource(R.dimen.small_margin)))
             }
             item {
-                PrecipitationProbabilityHeader(location, daily, activeProbabilityItemState.value)
+                // --- PERSONAL FORK HOOKUP ---
+                ScrubbedHeaderSlot(probScrubHolder) { idx ->
+                    val activeProb = probScrubKeys.getOrNull(idx)?.let { ts ->
+                        mappedProbabilityValues[ts]?.let { Date(ts) to it }
+                    }
+                    PrecipitationProbabilityHeader(location, daily, activeProb)
+                }
+                // --- END PERSONAL FORK HOOKUP ---
             }
             item {
                 Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))

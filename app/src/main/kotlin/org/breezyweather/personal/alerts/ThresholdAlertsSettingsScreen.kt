@@ -14,19 +14,30 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,7 +57,9 @@ import androidx.compose.ui.unit.dp
 import breezyweather.domain.location.model.Location
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.breezyweather.R
 import org.breezyweather.common.extensions.plus
 import org.breezyweather.common.options.UpdateInterval
@@ -67,10 +80,10 @@ import org.breezyweather.ui.settings.preference.composables.PreferenceViewWithCa
 import org.breezyweather.ui.settings.preference.composables.SwitchPreferenceView
 import org.breezyweather.ui.settings.preference.largeSeparatorItem
 import org.breezyweather.ui.settings.preference.listPreferenceItem
-import org.breezyweather.ui.settings.preference.sectionFooterItem
-import org.breezyweather.ui.settings.preference.sectionHeaderItem
 import org.breezyweather.ui.settings.preference.smallSeparatorItem
 import org.breezyweather.ui.settings.preference.switchPreferenceItem
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class ThresholdAlertsUiState(
@@ -156,10 +169,13 @@ fun ThresholdAlertsSettingsScreen(
             )
         )
     }
+    var checkStatus by remember { mutableStateOf(runCatching { store.getLastCheckStatus() }.getOrDefault(AlertCheckStatus())) }
+    var peaksSnapshot by remember { mutableStateOf<Next12hPeakSnapshot?>(null) }
+    var isRunningLiveCheck by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         val loaded = try {
-            locationRepository.getAllLocations()
+            withContext(Dispatchers.IO) { locationRepository.getAllLocations() }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -171,6 +187,30 @@ fun ThresholdAlertsSettingsScreen(
             loadedLocations = loaded,
             loadedConfigs = latestConfigs
         )
+        checkStatus = runCatching { store.getLastCheckStatus() }.getOrDefault(AlertCheckStatus())
+    }
+
+    val activeLocation = uiState.selectedLocation
+    val activeConfig = uiState.currentConfig
+
+    LaunchedEffect(activeLocation?.formattedId, activeConfig.includeLiveNearbyAqi) {
+        val loc = activeLocation
+        if (loc == null) {
+            peaksSnapshot = null
+            return@LaunchedEffect
+        }
+        peaksSnapshot = try {
+            withContext(Dispatchers.IO) {
+                runner.loadNext12hPeaks(
+                    location = loc,
+                    includeLiveAqi = activeConfig.includeLiveNearbyAqi
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     fun updateConfig(transform: (LocationAlertConfig) -> LocationAlertConfig) {
@@ -238,8 +278,6 @@ fun ThresholdAlertsSettingsScreen(
                 }
             }
 
-            val activeLocation = uiState.selectedLocation
-            val activeConfig = uiState.currentConfig
             val allLocations = uiState.locations
             val allConfigsById = uiState.configsById
 
@@ -292,322 +330,46 @@ fun ThresholdAlertsSettingsScreen(
                     }
                 }
 
-                item(key = "personal_alerts_model_meta") {
-                    Text(
-                        text = stringResource(
-                            R.string.personal_alerts_location_models,
-                            forecastModelName,
-                            aqiModelName
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(
-                            horizontal = dimensionResource(R.dimen.small_margin),
-                            vertical = dimensionResource(R.dimen.small_margin)
-                        )
-                    )
-                }
-
-                switchPreferenceItem(R.string.personal_alerts_enable_title) { titleId ->
-                    SwitchPreferenceView(
-                        title = stringResource(titleId),
-                        summary = { ctx, checked ->
-                            if (checked) {
-                                ctx.getString(R.string.personal_alerts_enable_on, locationName)
+                // 1. LIVE STATUS CARD (TOP)
+                item(key = "personal_alerts_live_status_card") {
+                    LiveStatusCard(
+                        context = context,
+                        locationName = locationName,
+                        forecastModelName = forecastModelName,
+                        aqiModelName = aqiModelName,
+                        hasNotificationPermission = hasNotificationPermission,
+                        checkStatus = checkStatus,
+                        peaks = peaksSnapshot,
+                        isRunningLiveCheck = isRunningLiveCheck,
+                        onAllowNotifications = { postNotificationPermissionEnsurer {} },
+                        onRunLiveCheck = {
+                            val executeLiveCheck = {
+                                if (!isRunningLiveCheck) {
+                                    isRunningLiveCheck = true
+                                    scope.launch {
+                                        try {
+                                            val result = withContext(Dispatchers.IO) {
+                                                runner.runLiveCheckNow(loc)
+                                            }
+                                            peaksSnapshot = result.peaks
+                                            checkStatus = AlertCheckStatus(
+                                                lastCheckedEpochMs = result.checkedAtEpochMs,
+                                                lastSummary = result.summary
+                                            )
+                                            snackbarHostState.showSnackbar(result.summary)
+                                        } finally {
+                                            isRunningLiveCheck = false
+                                        }
+                                    }
+                                }
+                            }
+                            if (hasNotificationPermission) {
+                                executeLiveCheck()
                             } else {
-                                ctx.getString(R.string.personal_alerts_enable_off, locationName)
+                                postNotificationPermissionEnsurer { executeLiveCheck() }
                             }
                         },
-                        checked = activeConfig.enabled,
-                        withState = false,
-                        enabled = hasNotificationPermission,
-                        isFirst = true,
-                        isLast = true,
-                        onValueChanged = { enabled ->
-                            updateConfig { it.copy(enabled = enabled) }
-                        }
-                    )
-                }
-
-                val controlsEnabled = hasNotificationPermission && activeConfig.enabled
-
-                largeSeparatorItem()
-
-                // --- RAIN SECTION ---
-                sectionHeaderItem(R.string.personal_alerts_section_rain)
-                switchPreferenceItem(R.string.personal_alerts_rain_enable) { titleId ->
-                    SwitchPreferenceView(
-                        titleId = titleId,
-                        summaryOnId = R.string.settings_enabled,
-                        summaryOffId = R.string.settings_disabled,
-                        checked = activeConfig.rainEnabled,
-                        withState = false,
-                        enabled = controlsEnabled,
-                        isFirst = true,
-                        isLast = false,
-                        onValueChanged = { checked ->
-                            updateConfig { it.copy(rainEnabled = checked) }
-                        }
-                    )
-                }
-                smallSeparatorItem()
-                item(key = "personal_alerts_rain_mode") {
-                    val rainActive = controlsEnabled && activeConfig.rainEnabled
-                    Material3ExpressiveCardListItem(
-                        elevation = if (rainActive) defaultCardListItemElevation else 0.dp,
-                        isFirst = false,
-                        isLast = false
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .alpha(if (rainActive) 1f else 0.5f)
-                                .padding(dimensionResource(R.dimen.normal_margin))
-                        ) {
-                            Text(
-                                text = stringResource(R.string.personal_alerts_rain_mode_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                FilterChip(
-                                    selected = activeConfig.rainMatchMode == RainMatchMode.EITHER,
-                                    enabled = rainActive,
-                                    onClick = {
-                                        updateConfig { it.copy(rainMatchMode = RainMatchMode.EITHER) }
-                                    },
-                                    label = {
-                                        Text(stringResource(R.string.personal_alerts_rain_mode_either))
-                                    }
-                                )
-                                FilterChip(
-                                    selected = activeConfig.rainMatchMode == RainMatchMode.BOTH,
-                                    enabled = rainActive,
-                                    onClick = {
-                                        updateConfig { it.copy(rainMatchMode = RainMatchMode.BOTH) }
-                                    },
-                                    label = {
-                                        Text(stringResource(R.string.personal_alerts_rain_mode_both))
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-                smallSeparatorItem()
-                item(key = "personal_alerts_rain_prob_slider") {
-                    ThresholdSliderCard(
-                        title = stringResource(R.string.personal_alerts_rain_prob_title),
-                        valueText = stringResource(
-                            R.string.personal_alerts_rain_prob_value,
-                            activeConfig.rainProbThresholdPct
-                        ),
-                        value = activeConfig.rainProbThresholdPct.toFloat(),
-                        valueRange = 10f..100f,
-                        steps = 17,
-                        enabled = controlsEnabled && activeConfig.rainEnabled,
-                        isFirst = false,
-                        isLast = false,
-                        onValueChange = { raw ->
-                            val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(10, 100)
-                            if (snapped != activeConfig.rainProbThresholdPct) {
-                                updateConfig { it.copy(rainProbThresholdPct = snapped) }
-                            }
-                        }
-                    )
-                }
-                smallSeparatorItem()
-                item(key = "personal_alerts_rain_intensity_slider") {
-                    ThresholdSliderCard(
-                        title = stringResource(R.string.personal_alerts_rain_intensity_title),
-                        valueText = stringResource(
-                            R.string.personal_alerts_rain_intensity_value,
-                            activeConfig.rainIntensityThresholdMmH
-                        ),
-                        value = activeConfig.rainIntensityThresholdMmH.toFloat(),
-                        valueRange = 0.5f..50.0f,
-                        steps = 98,
-                        enabled = controlsEnabled && activeConfig.rainEnabled,
-                        isFirst = false,
-                        isLast = true,
-                        onValueChange = { raw ->
-                            val snapped = ((raw * 2f).roundToInt() / 2.0).coerceIn(0.5, 50.0)
-                            if (snapped != activeConfig.rainIntensityThresholdMmH) {
-                                updateConfig { it.copy(rainIntensityThresholdMmH = snapped) }
-                            }
-                        }
-                    )
-                }
-                sectionFooterItem(R.string.personal_alerts_section_rain)
-
-                largeSeparatorItem()
-
-                // --- UV SECTION ---
-                sectionHeaderItem(R.string.personal_alerts_section_uv)
-                switchPreferenceItem(R.string.personal_alerts_uv_enable) { titleId ->
-                    SwitchPreferenceView(
-                        titleId = titleId,
-                        summaryOnId = R.string.settings_enabled,
-                        summaryOffId = R.string.settings_disabled,
-                        checked = activeConfig.uvEnabled,
-                        withState = false,
-                        enabled = controlsEnabled,
-                        isFirst = true,
-                        isLast = false,
-                        onValueChanged = { checked ->
-                            updateConfig { it.copy(uvEnabled = checked) }
-                        }
-                    )
-                }
-                smallSeparatorItem()
-                item(key = "personal_alerts_uv_slider") {
-                    ThresholdSliderCard(
-                        title = stringResource(R.string.personal_alerts_uv_threshold_title),
-                        valueText = stringResource(
-                            R.string.personal_alerts_uv_threshold_value,
-                            activeConfig.uvThreshold,
-                            UsAqiCalculator.uvCategoryLabel(activeConfig.uvThreshold)
-                        ),
-                        value = activeConfig.uvThreshold.toFloat(),
-                        valueRange = 1.0f..15.0f,
-                        steps = 27,
-                        enabled = controlsEnabled && activeConfig.uvEnabled,
-                        isFirst = false,
-                        isLast = true,
-                        onValueChange = { raw ->
-                            val snapped = ((raw * 2f).roundToInt() / 2.0).coerceIn(1.0, 15.0)
-                            if (snapped != activeConfig.uvThreshold) {
-                                updateConfig { it.copy(uvThreshold = snapped) }
-                            }
-                        }
-                    )
-                }
-                sectionFooterItem(R.string.personal_alerts_section_uv)
-
-                largeSeparatorItem()
-
-                // --- AQI SECTION ---
-                sectionHeaderItem(R.string.personal_alerts_section_aqi)
-                switchPreferenceItem(R.string.personal_alerts_aqi_enable) { titleId ->
-                    SwitchPreferenceView(
-                        titleId = titleId,
-                        summaryOnId = R.string.settings_enabled,
-                        summaryOffId = R.string.settings_disabled,
-                        checked = activeConfig.aqiEnabled,
-                        withState = false,
-                        enabled = controlsEnabled,
-                        isFirst = true,
-                        isLast = false,
-                        onValueChanged = { checked ->
-                            updateConfig { it.copy(aqiEnabled = checked) }
-                        }
-                    )
-                }
-                smallSeparatorItem()
-                item(key = "personal_alerts_aqi_slider") {
-                    ThresholdSliderCard(
-                        title = stringResource(R.string.personal_alerts_aqi_threshold_title),
-                        valueText = stringResource(
-                            R.string.personal_alerts_aqi_threshold_value,
-                            activeConfig.aqiThresholdUs,
-                            UsAqiCalculator.usAqiCategoryLabel(activeConfig.aqiThresholdUs)
-                        ),
-                        value = activeConfig.aqiThresholdUs.toFloat(),
-                        valueRange = 25f..300f,
-                        steps = 54,
-                        enabled = controlsEnabled && activeConfig.aqiEnabled,
-                        isFirst = false,
-                        isLast = false,
-                        onValueChange = { raw ->
-                            val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(25, 300)
-                            if (snapped != activeConfig.aqiThresholdUs) {
-                                updateConfig { it.copy(aqiThresholdUs = snapped) }
-                            }
-                        }
-                    )
-                }
-                smallSeparatorItem()
-                switchPreferenceItem(R.string.personal_alerts_aqi_live_enable) { titleId ->
-                    SwitchPreferenceView(
-                        title = stringResource(titleId),
-                        summary = { ctx, _ -> ctx.getString(R.string.personal_alerts_aqi_live_summary) },
-                        checked = activeConfig.includeLiveNearbyAqi,
-                        withState = false,
-                        enabled = controlsEnabled && activeConfig.aqiEnabled,
-                        isFirst = false,
-                        isLast = true,
-                        onValueChanged = { checked ->
-                            updateConfig { it.copy(includeLiveNearbyAqi = checked) }
-                        }
-                    )
-                }
-                sectionFooterItem(R.string.personal_alerts_section_aqi)
-
-                largeSeparatorItem()
-
-                // --- DELIVERY & TEST SECTION ---
-                sectionHeaderItem(R.string.personal_alerts_section_delivery)
-                item(key = "personal_alerts_cooldown_slider") {
-                    ThresholdSliderCard(
-                        title = stringResource(R.string.personal_alerts_cooldown_title),
-                        summary = stringResource(R.string.personal_alerts_cooldown_summary),
-                        valueText = stringResource(
-                            R.string.personal_alerts_cooldown_value,
-                            activeConfig.cooldownHours
-                        ),
-                        value = activeConfig.cooldownHours.toFloat(),
-                        valueRange = 1f..24f,
-                        steps = 22,
-                        enabled = controlsEnabled,
-                        isFirst = true,
-                        isLast = false,
-                        onValueChange = { raw ->
-                            val snapped = raw.roundToInt().coerceIn(1, 24)
-                            if (snapped != activeConfig.cooldownHours) {
-                                updateConfig { it.copy(cooldownHours = snapped) }
-                            }
-                        }
-                    )
-                }
-                smallSeparatorItem()
-                clickablePreferenceItem(R.string.personal_alerts_channel_settings_title) { titleId ->
-                    PreferenceViewWithCard(
-                        titleId = titleId,
-                        summaryId = R.string.personal_alerts_channel_settings_summary,
-                        iconId = R.drawable.ic_settings,
-                        isFirst = false,
-                        isLast = false,
-                        onClick = {
-                            ThresholdAlertNotifier.createChannel(context)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
-                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                            putExtra(Settings.EXTRA_CHANNEL_ID, ThresholdAlertNotifier.CHANNEL_ID)
-                                        }
-                                    )
-                                }.onFailure {
-                                    IntentHelper.startNotificationSettingsActivity(context)
-                                }
-                            } else {
-                                IntentHelper.startNotificationSettingsActivity(context)
-                            }
-                        }
-                    )
-                }
-                smallSeparatorItem()
-                clickablePreferenceItem(R.string.personal_alerts_test_button_title) { titleId ->
-                    PreferenceViewWithCard(
-                        title = stringResource(titleId),
-                        summary = stringResource(R.string.personal_alerts_test_button_summary, locationName),
-                        iconId = R.drawable.ic_notifications,
-                        isFirst = false,
-                        isLast = true,
-                        onClick = {
+                        onSendSamplePreview = {
                             val sendSample = {
                                 val posted = ThresholdAlertNotifier.sendTestNotification(
                                     context = context,
@@ -634,7 +396,113 @@ fun ThresholdAlertsSettingsScreen(
                         }
                     )
                 }
-                sectionFooterItem(R.string.personal_alerts_section_delivery)
+
+                smallSeparatorItem()
+
+                // Master Enable Switch
+                switchPreferenceItem(R.string.personal_alerts_enable_title) { titleId ->
+                    SwitchPreferenceView(
+                        title = stringResource(titleId),
+                        summary = { ctx, checked ->
+                            if (checked) {
+                                ctx.getString(R.string.personal_alerts_enable_on, locationName)
+                            } else {
+                                ctx.getString(R.string.personal_alerts_enable_off, locationName)
+                            }
+                        },
+                        checked = activeConfig.enabled,
+                        withState = false,
+                        enabled = true,
+                        isFirst = true,
+                        isLast = true,
+                        onValueChanged = { enabled ->
+                            if (enabled && !hasNotificationPermission) {
+                                postNotificationPermissionEnsurer {
+                                    updateConfig { it.copy(enabled = true) }
+                                }
+                            } else {
+                                updateConfig { it.copy(enabled = enabled) }
+                            }
+                        }
+                    )
+                }
+
+                val controlsEnabled = activeConfig.enabled
+
+                largeSeparatorItem()
+
+                // 2. RAIN ALERT CARD
+                item(key = "personal_alerts_rain_card") {
+                    RainAlertCard(
+                        config = activeConfig,
+                        enabled = controlsEnabled,
+                        onUpdate = ::updateConfig
+                    )
+                }
+
+                largeSeparatorItem()
+
+                // 3. UV ALERT CARD
+                item(key = "personal_alerts_uv_card") {
+                    UvAlertCard(
+                        config = activeConfig,
+                        enabled = controlsEnabled,
+                        onUpdate = ::updateConfig
+                    )
+                }
+
+                largeSeparatorItem()
+
+                // 4. AIR QUALITY ALERT CARD
+                item(key = "personal_alerts_aqi_card") {
+                    AqiAlertCard(
+                        config = activeConfig,
+                        enabled = controlsEnabled,
+                        onUpdate = ::updateConfig
+                    )
+                }
+
+                largeSeparatorItem()
+
+                // 5. QUIET REPEAT COOLDOWN CARD
+                item(key = "personal_alerts_cooldown_card") {
+                    CooldownCard(
+                        cooldownHours = activeConfig.cooldownHours,
+                        enabled = controlsEnabled,
+                        onSelectHours = { hours ->
+                            updateConfig { it.copy(cooldownHours = hours) }
+                        }
+                    )
+                }
+
+                smallSeparatorItem()
+
+                clickablePreferenceItem(R.string.personal_alerts_channel_settings_title) { titleId ->
+                    PreferenceViewWithCard(
+                        titleId = titleId,
+                        summaryId = R.string.personal_alerts_channel_settings_summary,
+                        iconId = R.drawable.ic_settings,
+                        isFirst = false,
+                        isLast = true,
+                        onClick = {
+                            ThresholdAlertNotifier.createChannel(context)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                            putExtra(Settings.EXTRA_CHANNEL_ID, ThresholdAlertNotifier.CHANNEL_ID)
+                                        }
+                                    )
+                                }.onFailure {
+                                    IntentHelper.startNotificationSettingsActivity(context)
+                                }
+                            } else {
+                                IntentHelper.startNotificationSettingsActivity(context)
+                            }
+                        }
+                    )
+                }
             }
 
             bottomInsetItem()
@@ -643,22 +511,212 @@ fun ThresholdAlertsSettingsScreen(
 }
 
 @Composable
-private fun ThresholdSliderCard(
-    title: String,
-    valueText: String,
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    steps: Int,
-    enabled: Boolean,
-    isFirst: Boolean,
-    isLast: Boolean,
-    summary: String? = null,
-    onValueChange: (Float) -> Unit,
+private fun LiveStatusCard(
+    context: Context,
+    locationName: String,
+    forecastModelName: String,
+    aqiModelName: String,
+    hasNotificationPermission: Boolean,
+    checkStatus: AlertCheckStatus,
+    peaks: Next12hPeakSnapshot?,
+    isRunningLiveCheck: Boolean,
+    onAllowNotifications: () -> Unit,
+    onRunLiveCheck: () -> Unit,
+    onSendSamplePreview: () -> Unit,
 ) {
     Material3ExpressiveCardListItem(
+        elevation = defaultCardListItemElevation,
+        isFirst = true,
+        isLast = true
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(dimensionResource(R.dimen.normal_margin))
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.personal_alerts_status_card_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (hasNotificationPermission) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer
+                    }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (hasNotificationPermission) {
+                                Icons.Outlined.NotificationsActive
+                            } else {
+                                Icons.Outlined.NotificationsOff
+                            },
+                            contentDescription = null,
+                            tint = if (hasNotificationPermission) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            },
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(
+                                if (hasNotificationPermission) {
+                                    R.string.personal_alerts_perm_allowed
+                                } else {
+                                    R.string.personal_alerts_perm_denied
+                                }
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = if (hasNotificationPermission) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (!hasNotificationPermission) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.personal_alerts_test_permission_needed),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onAllowNotifications) {
+                        Text(stringResource(R.string.personal_alerts_perm_allow_btn))
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = formatLastCheckedLabel(context, checkStatus),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (checkStatus.lastSummary.isNotBlank()) {
+                Text(
+                    text = checkStatus.lastSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Text(
+                        text = stringResource(R.string.personal_alerts_next_12h_peaks_label, locationName),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    if (peaks == null || !peaks.hasWeatherData) {
+                        Text(
+                            text = stringResource(R.string.personal_alerts_next_12h_no_data),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        val rainMm = peaks.maxRainMmH?.let { String.format(Locale.US, "%.1f mm/h", it) } ?: "—"
+                        val rainProb = peaks.maxRainProbPct?.let { "$it%" } ?: "—"
+                        val uvText = peaks.maxUv?.let { String.format(Locale.US, "%.1f", it) } ?: "—"
+                        val aqiText = peaks.maxUsAqi?.toString() ?: "—"
+                        Text(
+                            text = "Rain: $rainMm ($rainProb) · UV: $uvText · AQI: $aqiText",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.personal_alerts_location_models,
+                            forecastModelName,
+                            aqiModelName
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Button(
+                    onClick = onRunLiveCheck,
+                    enabled = !isRunningLiveCheck
+                ) {
+                    if (isRunningLiveCheck) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.personal_alerts_running_live_check))
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.personal_alerts_run_live_check))
+                    }
+                }
+                OutlinedButton(onClick = onSendSamplePreview) {
+                    Text(stringResource(R.string.personal_alerts_send_preview))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RainAlertCard(
+    config: LocationAlertConfig,
+    enabled: Boolean,
+    onUpdate: ((LocationAlertConfig) -> LocationAlertConfig) -> Unit,
+) {
+    val active = enabled && config.rainEnabled
+    Material3ExpressiveCardListItem(
         elevation = if (enabled) defaultCardListItemElevation else 0.dp,
-        isFirst = isFirst,
-        isLast = isLast
+        isFirst = true,
+        isLast = true
     ) {
         Column(
             modifier = Modifier
@@ -671,42 +729,410 @@ private fun ThresholdSliderCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = valueText,
-                        style = MaterialTheme.typography.labelLarge,
+                        text = stringResource(R.string.personal_alerts_rain_enable),
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.personal_alerts_rain_explain),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = config.rainEnabled,
+                    enabled = enabled,
+                    onCheckedChange = { checked -> onUpdate { it.copy(rainEnabled = checked) } }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.alpha(if (active) 1f else 0.55f)
+            ) {
+                val isLight = abs(config.rainIntensityThresholdMmH - 2.0) < 0.05 && config.rainProbThresholdPct == 50
+                val isModerate = abs(config.rainIntensityThresholdMmH - 5.0) < 0.05 && config.rainProbThresholdPct == 70
+                val isHeavy = abs(config.rainIntensityThresholdMmH - 10.0) < 0.05 && config.rainProbThresholdPct == 80
+
+                FilterChip(
+                    selected = isLight,
+                    enabled = active,
+                    onClick = {
+                        onUpdate { it.copy(rainIntensityThresholdMmH = 2.0, rainProbThresholdPct = 50) }
+                    },
+                    label = { Text(stringResource(R.string.personal_alerts_rain_preset_light)) }
+                )
+                FilterChip(
+                    selected = isModerate,
+                    enabled = active,
+                    onClick = {
+                        onUpdate { it.copy(rainIntensityThresholdMmH = 5.0, rainProbThresholdPct = 70) }
+                    },
+                    label = { Text(stringResource(R.string.personal_alerts_rain_preset_moderate)) }
+                )
+                FilterChip(
+                    selected = isHeavy,
+                    enabled = active,
+                    onClick = {
+                        onUpdate { it.copy(rainIntensityThresholdMmH = 10.0, rainProbThresholdPct = 80) }
+                    },
+                    label = { Text(stringResource(R.string.personal_alerts_rain_preset_heavy)) }
+                )
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+            SliderRow(
+                title = stringResource(R.string.personal_alerts_rain_intensity_title),
+                valueText = stringResource(
+                    R.string.personal_alerts_rain_intensity_value,
+                    config.rainIntensityThresholdMmH
+                ),
+                value = config.rainIntensityThresholdMmH.toFloat(),
+                valueRange = 0.5f..50.0f,
+                steps = 98,
+                enabled = active,
+                onValueChange = { raw ->
+                    val snapped = ((raw * 2f).roundToInt() / 2.0).coerceIn(0.5, 50.0)
+                    if (snapped != config.rainIntensityThresholdMmH) {
+                        onUpdate { it.copy(rainIntensityThresholdMmH = snapped) }
+                    }
+                }
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            SliderRow(
+                title = stringResource(R.string.personal_alerts_rain_prob_title),
+                valueText = stringResource(
+                    R.string.personal_alerts_rain_prob_value,
+                    config.rainProbThresholdPct
+                ),
+                value = config.rainProbThresholdPct.toFloat(),
+                valueRange = 10f..100f,
+                steps = 17,
+                enabled = active,
+                onValueChange = { raw ->
+                    val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(10, 100)
+                    if (snapped != config.rainProbThresholdPct) {
+                        onUpdate { it.copy(rainProbThresholdPct = snapped) }
+                    }
+                }
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.personal_alerts_rain_mode_title),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = config.rainMatchMode == RainMatchMode.EITHER,
+                    enabled = active,
+                    onClick = { onUpdate { it.copy(rainMatchMode = RainMatchMode.EITHER) } },
+                    label = { Text(stringResource(R.string.personal_alerts_rain_mode_either)) }
+                )
+                FilterChip(
+                    selected = config.rainMatchMode == RainMatchMode.BOTH,
+                    enabled = active,
+                    onClick = { onUpdate { it.copy(rainMatchMode = RainMatchMode.BOTH) } },
+                    label = { Text(stringResource(R.string.personal_alerts_rain_mode_both)) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UvAlertCard(
+    config: LocationAlertConfig,
+    enabled: Boolean,
+    onUpdate: ((LocationAlertConfig) -> LocationAlertConfig) -> Unit,
+) {
+    val active = enabled && config.uvEnabled
+    Material3ExpressiveCardListItem(
+        elevation = if (enabled) defaultCardListItemElevation else 0.dp,
+        isFirst = true,
+        isLast = true
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (enabled) 1f else 0.5f)
+                .padding(dimensionResource(R.dimen.normal_margin))
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.personal_alerts_uv_enable),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.personal_alerts_uv_explain),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = config.uvEnabled,
+                    enabled = enabled,
+                    onCheckedChange = { checked -> onUpdate { it.copy(uvEnabled = checked) } }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            SliderRow(
+                title = stringResource(R.string.personal_alerts_uv_threshold_title),
+                valueText = stringResource(
+                    R.string.personal_alerts_uv_threshold_value,
+                    config.uvThreshold,
+                    UsAqiCalculator.uvCategoryLabel(config.uvThreshold)
+                ),
+                value = config.uvThreshold.toFloat(),
+                valueRange = 1.0f..15.0f,
+                steps = 27,
+                enabled = active,
+                onValueChange = { raw ->
+                    val snapped = ((raw * 2f).roundToInt() / 2.0).coerceIn(1.0, 15.0)
+                    if (snapped != config.uvThreshold) {
+                        onUpdate { it.copy(uvThreshold = snapped) }
+                    }
+                }
+            )
+            Text(
+                text = stringResource(R.string.personal_alerts_uv_scale_hints),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun AqiAlertCard(
+    config: LocationAlertConfig,
+    enabled: Boolean,
+    onUpdate: ((LocationAlertConfig) -> LocationAlertConfig) -> Unit,
+) {
+    val active = enabled && config.aqiEnabled
+    Material3ExpressiveCardListItem(
+        elevation = if (enabled) defaultCardListItemElevation else 0.dp,
+        isFirst = true,
+        isLast = true
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (enabled) 1f else 0.5f)
+                .padding(dimensionResource(R.dimen.normal_margin))
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.personal_alerts_aqi_enable),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.personal_alerts_aqi_explain),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = config.aqiEnabled,
+                    enabled = enabled,
+                    onCheckedChange = { checked -> onUpdate { it.copy(aqiEnabled = checked) } }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            SliderRow(
+                title = stringResource(R.string.personal_alerts_aqi_threshold_title),
+                valueText = stringResource(
+                    R.string.personal_alerts_aqi_threshold_value,
+                    config.aqiThresholdUs,
+                    UsAqiCalculator.usAqiCategoryLabel(config.aqiThresholdUs)
+                ),
+                value = config.aqiThresholdUs.toFloat(),
+                valueRange = 25f..300f,
+                steps = 54,
+                enabled = active,
+                onValueChange = { raw ->
+                    val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(25, 300)
+                    if (snapped != config.aqiThresholdUs) {
+                        onUpdate { it.copy(aqiThresholdUs = snapped) }
+                    }
+                }
+            )
+            Text(
+                text = stringResource(R.string.personal_alerts_aqi_scale_hints),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (active) 1f else 0.55f)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.personal_alerts_aqi_live_enable),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.personal_alerts_aqi_live_summary),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = config.includeLiveNearbyAqi,
+                    enabled = active,
+                    onCheckedChange = { checked -> onUpdate { it.copy(includeLiveNearbyAqi = checked) } }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CooldownCard(
+    cooldownHours: Int,
+    enabled: Boolean,
+    onSelectHours: (Int) -> Unit,
+) {
+    Material3ExpressiveCardListItem(
+        elevation = if (enabled) defaultCardListItemElevation else 0.dp,
+        isFirst = true,
+        isLast = false
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (enabled) 1f else 0.5f)
+                .padding(dimensionResource(R.dimen.normal_margin))
+        ) {
+            Text(
+                text = stringResource(R.string.personal_alerts_cooldown_card_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = stringResource(R.string.personal_alerts_cooldown_explain),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(3, 6, 12).forEach { hours ->
+                    FilterChip(
+                        selected = cooldownHours == hours,
+                        enabled = enabled,
+                        onClick = { onSelectHours(hours) },
+                        label = { Text("${hours}h") }
                     )
                 }
             }
-            if (!summary.isNullOrEmpty()) {
-                Spacer(modifier = Modifier.height(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun SliderRow(
+    title: String,
+    valueText: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    enabled: Boolean,
+    onValueChange: (Float) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.55f)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
                 Text(
-                    text = summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = valueText,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Slider(
-                value = value.coerceIn(valueRange.start, valueRange.endInclusive),
-                onValueChange = onValueChange,
-                valueRange = valueRange,
-                steps = steps,
-                enabled = enabled,
-                modifier = Modifier.fillMaxWidth()
-            )
         }
+        Spacer(modifier = Modifier.height(4.dp))
+        Slider(
+            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            steps = steps,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+private fun formatLastCheckedLabel(
+    context: Context,
+    status: AlertCheckStatus,
+): String {
+    if (status.lastCheckedEpochMs <= 0L) {
+        return context.getString(R.string.personal_alerts_last_check_never)
+    }
+    val elapsedMs = (System.currentTimeMillis() - status.lastCheckedEpochMs).coerceAtLeast(0L)
+    val mins = (elapsedMs / 60_000L).toInt()
+    return when {
+        mins < 1 -> context.getString(R.string.personal_alerts_last_check_just_now)
+        mins < 60 -> context.getString(R.string.personal_alerts_last_check_min_ago, mins)
+        else -> context.getString(R.string.personal_alerts_last_check_hr_ago, mins / 60)
     }
 }

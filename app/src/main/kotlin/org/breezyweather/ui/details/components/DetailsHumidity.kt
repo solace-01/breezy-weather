@@ -67,6 +67,9 @@ import org.breezyweather.domain.weather.model.getRangeContentDescriptionSummary
 import org.breezyweather.domain.weather.model.getRangeSummary
 // --- PERSONAL FORK HOOKUP ---
 import org.breezyweather.personal.ui.common.ModelIndicatorChip
+import org.breezyweather.personal.ui.common.ScrubbedHeaderSlot
+import org.breezyweather.personal.ui.common.rememberChartScrubHolder
+import org.breezyweather.personal.ui.common.rememberIndexedMarkerListener
 import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadChartHost
 import org.breezyweather.personal.ui.uncertainty.SpreadMetric
 // --- END PERSONAL FORK HOOKUP ---
@@ -100,26 +103,11 @@ fun DetailsHumidity(
             }
         }.toImmutableMap()
     }
-    var activeHumidityItem: Pair<Date, Ratio>? by remember { mutableStateOf(null) }
-    val humidityMarkerVisibilityListener = remember {
-        object : CartesianMarkerVisibilityListener {
-            override fun onShown(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                activeHumidityItem = targets.firstOrNull()?.let { target ->
-                    mappedHumidityValues.getOrElse(target.x.toLong()) { null }?.let {
-                        Pair(target.x.toLong().toDate(), it)
-                    }
-                }
-            }
-
-            override fun onUpdated(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                onShown(marker, targets)
-            }
-
-            override fun onHidden(marker: CartesianMarker) {
-                activeHumidityItem = null
-            }
-        }
-    }
+    // --- PERSONAL FORK HOOKUP ---
+    val humidityScrubKeys = remember(mappedHumidityValues) { mappedHumidityValues.keys.toList() }
+    val humidityScrubHolder = rememberChartScrubHolder(humidityScrubKeys)
+    val humidityMarkerVisibilityListener = rememberIndexedMarkerListener(humidityScrubKeys, humidityScrubHolder)
+    // --- END PERSONAL FORK HOOKUP ---
 
     val mappedDewPointValues = remember(hourlyList) {
         buildMap(hourlyList.size) {
@@ -129,26 +117,11 @@ fun DetailsHumidity(
             }
         }.toImmutableMap()
     }
-    var activeDewPointItem: Pair<Date, Temperature>? by remember { mutableStateOf(null) }
-    val dewPointMarkerVisibilityListener = remember {
-        object : CartesianMarkerVisibilityListener {
-            override fun onShown(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                activeDewPointItem = targets.firstOrNull()?.let { target ->
-                    mappedDewPointValues.getOrElse(target.x.toLong()) { null }?.let {
-                        Pair(target.x.toLong().toDate(), it)
-                    }
-                }
-            }
-
-            override fun onUpdated(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
-                onShown(marker, targets)
-            }
-
-            override fun onHidden(marker: CartesianMarker) {
-                activeDewPointItem = null
-            }
-        }
-    }
+    // --- PERSONAL FORK HOOKUP ---
+    val dewPointScrubKeys = remember(mappedDewPointValues) { mappedDewPointValues.keys.toList() }
+    val dewPointScrubHolder = rememberChartScrubHolder(dewPointScrubKeys)
+    val dewPointMarkerVisibilityListener = rememberIndexedMarkerListener(dewPointScrubKeys, dewPointScrubHolder)
+    // --- END PERSONAL FORK HOOKUP ---
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -163,7 +136,14 @@ fun DetailsHumidity(
         }
         // --- END PERSONAL FORK HOOKUP ---
         item {
-            HumidityHeader(location, daily, activeHumidityItem, defaultHumidityValue)
+            // --- PERSONAL FORK HOOKUP ---
+            ScrubbedHeaderSlot(humidityScrubHolder) { idx ->
+                val activeHum = humidityScrubKeys.getOrNull(idx)?.let { ts ->
+                    mappedHumidityValues[ts]?.let { Date(ts) to it }
+                }
+                HumidityHeader(location, daily, activeHum, defaultHumidityValue)
+            }
+            // --- END PERSONAL FORK HOOKUP ---
         }
         item {
             Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))
@@ -207,7 +187,14 @@ fun DetailsHumidity(
             Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))
         }
         item {
-            DewPointHeader(location, daily, activeDewPointItem, defaultDewPointValue, temperatureUnit)
+            // --- PERSONAL FORK HOOKUP ---
+            ScrubbedHeaderSlot(dewPointScrubHolder) { idx ->
+                val activeDew = dewPointScrubKeys.getOrNull(idx)?.let { ts ->
+                    mappedDewPointValues[ts]?.let { Date(ts) to it }
+                }
+                DewPointHeader(location, daily, activeDew, defaultDewPointValue, temperatureUnit)
+            }
+            // --- END PERSONAL FORK HOOKUP ---
         }
         item {
             Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))

@@ -99,7 +99,9 @@ import org.breezyweather.common.options.appearance.DetailScreen
 import org.breezyweather.domain.settings.SettingsManager
 // --- PERSONAL FORK HOOKUP ---
 import org.breezyweather.personal.ui.common.ModelIndicatorChip
-import org.breezyweather.personal.ui.common.rememberDeduplicatedMarkerListener
+import org.breezyweather.personal.ui.common.ScrubbedHeaderSlot
+import org.breezyweather.personal.ui.common.rememberChartScrubHolder
+import org.breezyweather.personal.ui.common.rememberIndexedMarkerListener
 import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadChartHost
 import org.breezyweather.personal.ui.uncertainty.SpreadMetric
 // --- END PERSONAL FORK HOOKUP ---
@@ -148,11 +150,11 @@ fun DetailsConditions(
             }
         }.toImmutableMap()
     }
-    val activeItemState = remember { mutableStateOf<Pair<Date, Hourly>?>(null) }
-    val markerVisibilityListener = rememberDeduplicatedMarkerListener(
-        mappedValues = mappedValues,
-        activeItemState = activeItemState
-    )
+    // --- PERSONAL FORK HOOKUP ---
+    val scrubKeys = remember(mappedValues) { mappedValues.keys.toList() }
+    val scrubHolder = rememberChartScrubHolder(scrubKeys)
+    val markerVisibilityListener = rememberIndexedMarkerListener(scrubKeys, scrubHolder)
+    // --- END PERSONAL FORK HOOKUP ---
 
     val mappedProbabilityValues = remember(hourlyList) {
         buildMap(hourlyList.size) {
@@ -162,11 +164,11 @@ fun DetailsConditions(
             }
         }.toImmutableMap()
     }
-    val activeProbabilityItemState = remember { mutableStateOf<Pair<Date, Ratio>?>(null) }
-    val probabilityMarkerVisibilityListener = rememberDeduplicatedMarkerListener(
-        mappedValues = mappedProbabilityValues,
-        activeItemState = activeProbabilityItemState
-    )
+    // --- PERSONAL FORK HOOKUP ---
+    val probScrubKeys = remember(mappedProbabilityValues) { mappedProbabilityValues.keys.toList() }
+    val probScrubHolder = rememberChartScrubHolder(probScrubKeys)
+    val probabilityMarkerVisibilityListener = rememberIndexedMarkerListener(probScrubKeys, probScrubHolder)
+    // --- END PERSONAL FORK HOOKUP ---
 
     val tooltipState = rememberTooltipState(isPersistent = true)
     val coroutineScope = rememberCoroutineScope()
@@ -184,14 +186,19 @@ fun DetailsConditions(
         }
         // --- END PERSONAL FORK HOOKUP ---
         item {
-            TemperatureHeader(
-                location,
-                daily,
-                activeItemState.value,
-                selectedChart != DetailScreen.TAG_FEELS_LIKE,
-                normals,
-                temperatureUnit
-            )
+            // --- PERSONAL FORK HOOKUP ---
+            ScrubbedHeaderSlot(scrubHolder) { idx ->
+                val activeItem = scrubKeys.getOrNull(idx)?.let { ts -> mappedValues[ts]?.let { Date(ts) to it } }
+                TemperatureHeader(
+                    location,
+                    daily,
+                    activeItem,
+                    selectedChart != DetailScreen.TAG_FEELS_LIKE,
+                    normals,
+                    temperatureUnit
+                )
+            }
+            // --- END PERSONAL FORK HOOKUP ---
         }
         item {
             Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))
@@ -367,7 +374,14 @@ fun DetailsConditions(
                 Spacer(modifier = Modifier.height(dimensionResource(R.dimen.small_margin)))
             }
             item {
-                PrecipitationProbabilityHeader(location, daily, activeProbabilityItemState.value)
+                // --- PERSONAL FORK HOOKUP ---
+                ScrubbedHeaderSlot(probScrubHolder) { idx ->
+                    val activeProb = probScrubKeys.getOrNull(idx)?.let { ts ->
+                        mappedProbabilityValues[ts]?.let { Date(ts) to it }
+                    }
+                    PrecipitationProbabilityHeader(location, daily, activeProb)
+                }
+                // --- END PERSONAL FORK HOOKUP ---
             }
             item {
                 Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin)))
@@ -740,12 +754,17 @@ fun WeatherCondition(
                         .size(dimensionResource(R.dimen.small_weather_icon_size))
                 )
             } else {
+                // --- PERSONAL FORK HOOKUP ---
+                val weatherBitmap = remember(weatherCode, isDaytime) {
+                    provider.getWeatherIcon(weatherCode, isDaytime).toBitmap().asImageBitmap()
+                }
                 Image(
-                    bitmap = provider.getWeatherIcon(weatherCode, isDaytime).toBitmap().asImageBitmap(),
+                    bitmap = weatherBitmap,
                     contentDescription = null,
                     modifier = Modifier
                         .size(dimensionResource(R.dimen.small_weather_icon_size))
                 )
+                // --- END PERSONAL FORK HOOKUP ---
             }
         }
         TooltipBox(

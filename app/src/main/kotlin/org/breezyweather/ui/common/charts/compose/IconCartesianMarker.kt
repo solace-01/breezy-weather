@@ -84,6 +84,9 @@ class IconCartesianMarker(
     private val paint = Paint().apply {
         tint?.let { colorFilter = ColorFilter.tint(it, BlendMode.SrcAtop) }
     }
+    // --- PERSONAL FORK HOOKUP ---
+    private val bitmapCache = HashMap<Double, ImageBitmap?>()
+    // --- END PERSONAL FORK HOOKUP ---
 
     override fun drawOverLayers(
         context: CartesianDrawingContext,
@@ -105,7 +108,9 @@ class IconCartesianMarker(
 
             targets.forEach { target ->
                 if (selectedValues.none { it == target.x }) return@forEach
-                val bitmap = iconProvider(target.x) ?: return@forEach
+                // --- PERSONAL FORK HOOKUP ---
+                val bitmap = bitmapCache.getOrPut(target.x) { iconProvider(target.x) } ?: return@forEach
+                // --- END PERSONAL FORK HOOKUP ---
                 canvas.drawImageRect(
                     image = bitmap,
                     dstOffset = IntOffset((target.canvasX - iconSizePx / 2f).roundToInt(), top),

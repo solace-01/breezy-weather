@@ -71,3 +71,17 @@
 
 # Jwt
 -keep class io.jsonwebtoken.impl.** { *; }
+
+# --- PERSONAL FORK HOOKUP ---
+-keep class org.breezyweather.sources.personal.** { *; }
+-keep interface org.breezyweather.sources.personal.** { *; }
+-keep class org.breezyweather.personal.aqi.** { *; }
+-keep class org.breezyweather.personal.ensemble.** { *; }
+-keep class org.breezyweather.personal.fallback.** { *; }
+-keep class org.breezyweather.personal.alerts.** { *; }
+-keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod
+-keepclassmembers class * {
+    @kotlinx.serialization.SerialName <fields>;
+}
+-keep,includedescriptorclasses class **$$serializer { *; }
+# --- END PERSONAL FORK HOOKUP ---
