@@ -81,6 +81,9 @@ import org.breezyweather.domain.location.model.isDaylight
 import org.breezyweather.domain.settings.CurrentLocationStore
 import org.breezyweather.domain.settings.SettingsManager
 import org.breezyweather.domain.settings.SourceConfigStore
+// --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.personal.fallback.WeatherFallbackEnricher
+// --- END PERSONAL FORK HOOKUP ---
 import org.breezyweather.remoteviews.presenters.ClockDayDetailsWidgetIMP
 import org.breezyweather.remoteviews.presenters.ClockDayHorizontalWidgetIMP
 import org.breezyweather.remoteviews.presenters.ClockDayVerticalWidgetIMP
@@ -113,6 +116,9 @@ class RefreshHelper @Inject constructor(
     private val locationRepository: LocationRepository,
     private val weatherRepository: WeatherRepository,
     private val currentLocationStore: CurrentLocationStore,
+    // --- PERSONAL FORK HOOKUP ---
+    private val weatherFallbackEnricher: WeatherFallbackEnricher,
+    // --- END PERSONAL FORK HOOKUP ---
 ) {
 
     /**
@@ -590,6 +596,7 @@ class RefreshHelper @Inject constructor(
             }
 
             val errors = CopyOnWriteArrayList<RefreshError>()
+            var freshForecastFetched = false
             val weatherWrapper = if (featuresBySources.isNotEmpty()) {
                 val semaphore = Semaphore(5)
                 val sourceCalls = mutableMapOf<String, WeatherWrapper?>()
@@ -756,6 +763,7 @@ class RefreshHelper @Inject constructor(
                         )
                     }
                 }
+                freshForecastFetched = sourceCalls[location.forecastSource] != null
 
                 /*
                  * Make sure we return data from the correct source
@@ -912,9 +920,17 @@ class RefreshHelper @Inject constructor(
 
             // COMPLETING DATA
 
+            // --- PERSONAL FORK HOOKUP ---
+            val weatherWrapperEnriched = weatherFallbackEnricher.enrichIfNeeded(
+                location = location,
+                wrapper = weatherWrapper,
+                freshForecastFetched = freshForecastFetched
+            )
+            // --- END PERSONAL FORK HOOKUP ---
+
             // 1) Creates hours/days back to yesterday 00:00 if they are missing from the new refresh
             val weatherWrapperCompleted = completeNewWeatherWithPreviousData(
-                weatherWrapper,
+                weatherWrapperEnriched,
                 location.weather,
                 yesterdayMidnight,
                 location.airQualitySource,

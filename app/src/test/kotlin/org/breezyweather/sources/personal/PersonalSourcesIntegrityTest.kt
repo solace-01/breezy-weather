@@ -24,6 +24,10 @@ import org.breezyweather.common.source.Source
 import org.breezyweather.domain.settings.SettingsManager
 import org.breezyweather.personal.aqi.LiveAqiConfigSource
 import org.breezyweather.personal.ensemble.EnsembleCacheStore
+import org.breezyweather.personal.fallback.PersonalFallbackConfigSource
+import org.breezyweather.personal.fallback.WeatherFallbackStore
+import org.breezyweather.personal.settings.PersonalActionPreference
+import org.breezyweather.personal.settings.PersonalSwitchPreference
 import org.breezyweather.sources.SourceManager
 import org.breezyweather.sources.personal.aqi.NasaGeosCfAqiService
 import org.breezyweather.sources.personal.ecmwfaifs.EcmwfAifsService
@@ -103,7 +107,8 @@ class PersonalSourcesIntegrityTest {
             personalBundle.googleMetNet,
             personalBundle.panahonAtmo,
             personalBundle.openMeteoEnsemble,
-            personalBundle.liveAqiConfig
+            personalBundle.liveAqiConfig,
+            personalBundle.fallbackConfig
         )
 
         val lazyColumnKeys = mutableListOf<String>()
@@ -123,6 +128,18 @@ class PersonalSourcesIntegrityTest {
                         pref.nameArrayId.shouldNotBeZero()
                         pref.selectedKey.isNotBlank() shouldBe true
                         lazyColumnKeys += PreferenceToken.ListPreference(pref.titleId).preferenceKey
+                    }
+
+                    is PersonalSwitchPreference -> {
+                        pref.titleId.shouldNotBeZero()
+                        pref.summaryOnId.shouldNotBeZero()
+                        pref.summaryOffId.shouldNotBeZero()
+                        lazyColumnKeys += PreferenceToken.SwitchPreference(pref.titleId).preferenceKey
+                    }
+
+                    is PersonalActionPreference -> {
+                        pref.titleId.shouldNotBeZero()
+                        lazyColumnKeys += PreferenceToken.ClickablePreference(pref.titleId).preferenceKey
                     }
                 }
             }
@@ -201,6 +218,7 @@ class PersonalSourcesIntegrityTest {
         val nasaGeosCf: NasaGeosCfAqiService,
         val openMeteoEnsemble: OpenMeteoEnsembleService,
         val panahonAtmo: PanahonAtmoService,
+        val fallbackConfig: PersonalFallbackConfigSource,
     ) {
         val allSources: List<Source> = listOf(
             ecmwfAifs,
@@ -209,7 +227,8 @@ class PersonalSourcesIntegrityTest {
             liveAqiConfig,
             nasaGeosCf,
             openMeteoEnsemble,
-            panahonAtmo
+            panahonAtmo,
+            fallbackConfig
         )
     }
 
@@ -221,13 +240,14 @@ class PersonalSourcesIntegrityTest {
         val ensembleCacheStore = mockk<EnsembleCacheStore>(relaxed = true)
 
         val sharedConfig = GoogleWeatherSharedConfig(ctx)
-        val ecmwfAifs = EcmwfAifsService(retrofitBuilder)
-        val googleWeatherNext = GoogleWeatherNextService(sharedConfig, retrofitBuilder, ecmwfAifs)
-        val googleMetNet = GoogleMetNetService(sharedConfig, retrofitBuilder)
+        val ecmwfAifs = EcmwfAifsService(okHttpClient, retrofitBuilder)
+        val googleWeatherNext = GoogleWeatherNextService(sharedConfig, okHttpClient, retrofitBuilder, ecmwfAifs)
+        val googleMetNet = GoogleMetNetService(sharedConfig, okHttpClient, retrofitBuilder)
         val liveAqiConfig = LiveAqiConfigSource(ctx)
         val nasaGeosCf = NasaGeosCfAqiService(ctx, okHttpClient)
         val openMeteoEnsemble = OpenMeteoEnsembleService(ctx, retrofitBuilder, ensembleCacheStore)
         val panahonAtmo = PanahonAtmoService(ctx, okHttpClient, converterFactory, callAdapterFactory)
+        val fallbackConfig = PersonalFallbackConfigSource(WeatherFallbackStore(ctx))
 
         return PersonalSourcesBundle(
             ecmwfAifs = ecmwfAifs,
@@ -236,7 +256,8 @@ class PersonalSourcesIntegrityTest {
             liveAqiConfig = liveAqiConfig,
             nasaGeosCf = nasaGeosCf,
             openMeteoEnsemble = openMeteoEnsemble,
-            panahonAtmo = panahonAtmo
+            panahonAtmo = panahonAtmo,
+            fallbackConfig = fallbackConfig
         )
     }
 
@@ -250,7 +271,8 @@ class PersonalSourcesIntegrityTest {
             LiveAqiConfigSource::class.java to bundle.liveAqiConfig,
             NasaGeosCfAqiService::class.java to bundle.nasaGeosCf,
             OpenMeteoEnsembleService::class.java to bundle.openMeteoEnsemble,
-            PanahonAtmoService::class.java to bundle.panahonAtmo
+            PanahonAtmoService::class.java to bundle.panahonAtmo,
+            PersonalFallbackConfigSource::class.java to bundle.fallbackConfig
         )
         val args = constructor.parameterTypes.mapIndexed { index, paramType ->
             realByClass[paramType] ?: run {

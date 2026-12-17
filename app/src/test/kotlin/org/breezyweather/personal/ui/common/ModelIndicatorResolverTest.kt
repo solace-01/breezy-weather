@@ -4,6 +4,7 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import org.breezyweather.common.options.appearance.DetailScreen
+import org.breezyweather.personal.fallback.FallbackMetric
 import org.junit.jupiter.api.Test
 
 class ModelIndicatorResolverTest {
@@ -122,5 +123,54 @@ class ModelIndicatorResolverTest {
 
         spec.forecastName shouldBe "custom_model_id"
         spec.formatDefault() shouldBe "Forecast: custom_model_id"
+    }
+
+    @Test
+    fun `fallback metrics show honest Open-Meteo fallback badge on affected detail screens`() {
+        val uvSpec = ModelIndicatorResolver.resolve(
+            screen = DetailScreen.TAG_UV_INDEX,
+            forecastSourceId = "panahon_atmo",
+            minutelySourceId = null,
+            airQualitySourceId = null,
+            fallbackMetrics = setOf(FallbackMetric.UV_INDEX, FallbackMetric.PRESSURE),
+            resolveSourceName = resolver
+        ).shouldBeInstanceOf<ModelIndicatorSpec.FallbackModel>()
+        uvSpec.formatDefault() shouldBe "Model: Open-Meteo (Fallback — PAGASA PANaHON (Atmo AI) lacks UV)"
+
+        val pressureSpec = ModelIndicatorResolver.resolve(
+            screen = DetailScreen.TAG_PRESSURE,
+            forecastSourceId = "panahon_atmo",
+            minutelySourceId = null,
+            airQualitySourceId = null,
+            fallbackMetrics = setOf(FallbackMetric.UV_INDEX, FallbackMetric.PRESSURE),
+            resolveSourceName = resolver
+        ).shouldBeInstanceOf<ModelIndicatorSpec.FallbackModel>()
+        pressureSpec.formatDefault() shouldBe "Model: Open-Meteo (Fallback — PAGASA PANaHON (Atmo AI) lacks Pressure)"
+
+        // Wind is native on Atmo AI, so it keeps the primary model badge
+        val windSpec = ModelIndicatorResolver.resolve(
+            screen = DetailScreen.TAG_WIND,
+            forecastSourceId = "panahon_atmo",
+            minutelySourceId = null,
+            airQualitySourceId = null,
+            fallbackMetrics = setOf(FallbackMetric.UV_INDEX, FallbackMetric.PRESSURE),
+            resolveSourceName = resolver
+        ).shouldBeInstanceOf<ModelIndicatorSpec.SingleModel>()
+        windSpec.formatDefault() shouldBe "Model: PAGASA PANaHON (Atmo AI)"
+    }
+
+    @Test
+    fun `precipitation page shows keyless MetNet label and rain probability fallback when active`() {
+        val dualSpec = ModelIndicatorResolver.resolve(
+            screen = DetailScreen.TAG_PRECIPITATION,
+            forecastSourceId = "panahon_atmo",
+            minutelySourceId = "google_metnet",
+            airQualitySourceId = null,
+            fallbackMetrics = setOf(FallbackMetric.PRECIPITATION_PROBABILITY),
+            metNetKeylessFallback = true,
+            resolveSourceName = resolver
+        ).shouldBeInstanceOf<ModelIndicatorSpec.ForecastAndNowcast>()
+        dualSpec.formatDefault() shouldBe
+            "Forecast: PAGASA PANaHON (Atmo AI) • Nowcast: Open-Meteo 15m (Add free Google Demo Key for MetNet) • Rain %: Open-Meteo (Fallback)"
     }
 }

@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,6 +71,7 @@ import org.breezyweather.personal.aqi.LiveAqiConfigSource
 import org.breezyweather.personal.aqi.LiveAqiEntryPoint
 import org.breezyweather.personal.aqi.LiveAqiSnapshot
 import org.breezyweather.personal.aqi.LiveAqiStationReading
+import org.breezyweather.personal.settings.openExternalUrl
 import org.breezyweather.personal.ui.common.ModelIndicatorChip
 import org.breezyweather.ui.common.widgets.Material3ExpressiveCardListItem
 import org.breezyweather.ui.details.components.DetailsSectionHeader
@@ -292,6 +294,9 @@ private fun ActualVsForecastCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     LiveAqiSettingsQuickButton(onClick = onOpenSettings)
+                    if (configSource.getIqAirKeyOrDefault().isBlank()) {
+                        GetFreeIqAirKeyButton(onClick = { openExternalUrl(context, IQAIR_DASHBOARD_URL) })
+                    }
                 } else {
                     val nearest = snapshot?.nearestStation
                     if (isLoading) {
@@ -318,6 +323,9 @@ private fun ActualVsForecastCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         LiveAqiSettingsQuickButton(onClick = onOpenSettings)
+                        if (configSource.getIqAirKeyOrDefault().isBlank()) {
+                            GetFreeIqAirKeyButton(onClick = { openExternalUrl(context, IQAIR_DASHBOARD_URL) })
+                        }
                     } else {
                         val forecastAqi = forecastSummary.aqi
                         if (forecastAqi != null) {
@@ -345,6 +353,7 @@ private fun ActualVsForecastCard(
                         }
 
                         if (configSource.getIqAirKeyOrDefault().isBlank()) {
+                            GetFreeIqAirKeyButton(onClick = { openExternalUrl(context, IQAIR_DASHBOARD_URL) })
                             TextButtonRow(
                                 text = stringResource(R.string.personal_live_aqi_add_iqair_cta),
                                 onClick = onOpenSettings
@@ -384,6 +393,18 @@ private fun TextButtonRow(
         )
     }
 }
+
+@Composable
+private fun GetFreeIqAirKeyButton(onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(text = stringResource(R.string.personal_live_aqi_get_iqair_key_title))
+    }
+}
+
+private const val IQAIR_DASHBOARD_URL = "https://dashboard.iqair.com/"
 
 @Composable
 private fun LiveAqiSettingsQuickButton(onClick: () -> Unit) {

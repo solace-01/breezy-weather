@@ -29,20 +29,38 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import org.breezyweather.R
 import org.breezyweather.common.options.appearance.DetailScreen
+import org.breezyweather.personal.fallback.FallbackMetric
+import org.breezyweather.personal.fallback.WeatherFallbackStore
 import org.breezyweather.sources.SourceManager
+import org.breezyweather.sources.personal.googleweather.GoogleMetNetService
+import org.breezyweather.sources.personal.googleweather.GoogleWeatherSharedConfig
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface ModelIndicatorEntryPoint {
     fun sourceManager(): SourceManager
+    fun weatherFallbackStore(): WeatherFallbackStore
+    fun googleWeatherSharedConfig(): GoogleWeatherSharedConfig
 }
 
 sealed interface ModelIndicatorSpec {
     data class SingleModel(val modelName: String) : ModelIndicatorSpec
 
+    data class FallbackModel(
+        val fallbackProviderName: String,
+        val primaryModelName: String,
+        val missingMetricLabel: String,
+    ) : ModelIndicatorSpec
+
+    data class SingleWithPrecipProbFallback(
+        val modelName: String,
+        val fallbackProviderName: String,
+    ) : ModelIndicatorSpec
+
     data class ForecastAndNowcast(
         val forecastName: String,
         val nowcastName: String,
+        val rainProbFallbackProviderName: String? = null,
     ) : ModelIndicatorSpec
 
     data class AirQuality(
@@ -53,7 +71,15 @@ sealed interface ModelIndicatorSpec {
     fun formatDefault(): String {
         return when (this) {
             is SingleModel -> "Model: $modelName"
-            is ForecastAndNowcast -> "Forecast: $forecastName • Nowcast: $nowcastName"
+            is FallbackModel ->
+                "Model: $fallbackProviderName (Fallback — $primaryModelName lacks $missingMetricLabel)"
+            is SingleWithPrecipProbFallback ->
+                "Model: $modelName • Rain %: $fallbackProviderName (Fallback)"
+            is ForecastAndNowcast -> if (rainProbFallbackProviderName == null) {
+                "Forecast: $forecastName • Nowcast: $nowcastName"
+            } else {
+                "Forecast: $forecastName • Nowcast: $nowcastName • Rain %: $rainProbFallbackProviderName (Fallback)"
+            }
             is AirQuality -> if (liveProviders.isEmpty()) {
                 "Forecast: $forecastName"
             } else {
@@ -65,16 +91,31 @@ sealed interface ModelIndicatorSpec {
 
 object ModelIndicatorResolver {
 
+    const val FALLBACK_PROVIDER_NAME = "Open-Meteo"
+    const val KEYLESS_METNET_NOWCAST_LABEL = "Open-Meteo 15m (Add free Google Demo Key for MetNet)"
+
     fun resolve(
         screen: DetailScreen,
         forecastSourceId: String,
         minutelySourceId: String?,
         airQualitySourceId: String?,
         loadedLiveAqiProviders: List<String> = emptyList(),
+        fallbackMetrics: Set<FallbackMetric> = emptySet(),
+        metNetKeylessFallback: Boolean = false,
+        keylessMetNetLabel: String = KEYLESS_METNET_NOWCAST_LABEL,
         resolveSourceName: (String) -> String?,
     ): ModelIndicatorSpec {
         fun nameOf(sourceId: String): String {
             return resolveSourceName(sourceId)?.takeIf { it.isNotBlank() } ?: sourceId
+        }
+
+        val fallbackMetricForScreen = when (screen) {
+            DetailScreen.TAG_UV_INDEX -> FallbackMetric.UV_INDEX
+            DetailScreen.TAG_PRESSURE -> FallbackMetric.PRESSURE
+            DetailScreen.TAG_HUMIDITY -> FallbackMetric.HUMIDITY
+            DetailScreen.TAG_CLOUD_COVER -> FallbackMetric.CLOUD_COVER
+            DetailScreen.TAG_VISIBILITY -> FallbackMetric.VISIBILITY
+            else -> null
         }
 
         return when (screen) {
@@ -93,17 +134,41 @@ object ModelIndicatorResolver {
             }
             DetailScreen.TAG_PRECIPITATION -> {
                 val minutelyId = minutelySourceId?.takeIf { it.isNotBlank() }
+                val rainProbFallback = if (FallbackMetric.PRECIPITATION_PROBABILITY in fallbackMetrics) {
+                    FALLBACK_PROVIDER_NAME
+                } else {
+                    null
+                }
                 if (minutelyId != null && minutelyId != forecastSourceId) {
+                    val nowcastLabel = if (minutelyId == GoogleMetNetService.SOURCE_ID && metNetKeylessFallback) {
+                        keylessMetNetLabel
+                    } else {
+                        nameOf(minutelyId)
+                    }
                     ModelIndicatorSpec.ForecastAndNowcast(
                         forecastName = nameOf(forecastSourceId),
-                        nowcastName = nameOf(minutelyId)
+                        nowcastName = nowcastLabel,
+                        rainProbFallbackProviderName = rainProbFallback
+                    )
+                } else if (rainProbFallback != null) {
+                    ModelIndicatorSpec.SingleWithPrecipProbFallback(
+                        modelName = nameOf(forecastSourceId),
+                        fallbackProviderName = rainProbFallback
                     )
                 } else {
                     ModelIndicatorSpec.SingleModel(modelName = nameOf(forecastSourceId))
                 }
             }
             else -> {
-                ModelIndicatorSpec.SingleModel(modelName = nameOf(forecastSourceId))
+                if (fallbackMetricForScreen != null && fallbackMetricForScreen in fallbackMetrics) {
+                    ModelIndicatorSpec.FallbackModel(
+                        fallbackProviderName = FALLBACK_PROVIDER_NAME,
+                        primaryModelName = nameOf(forecastSourceId),
+                        missingMetricLabel = fallbackMetricForScreen.shortLabel
+                    )
+                } else {
+                    ModelIndicatorSpec.SingleModel(modelName = nameOf(forecastSourceId))
+                }
             }
         }
     }
@@ -117,12 +182,22 @@ fun ModelIndicatorChip(
     loadedLiveAqiProviders: ImmutableList<String> = persistentListOf(),
 ) {
     val context = LocalContext.current
-    val sourceManager = remember(context.applicationContext) {
+    val entryPoint = remember(context.applicationContext) {
         EntryPointAccessors.fromApplication(
             context.applicationContext,
             ModelIndicatorEntryPoint::class.java
-        ).sourceManager()
+        )
     }
+    val sourceManager = remember(entryPoint) { entryPoint.sourceManager() }
+    val fallbackStore = remember(entryPoint) { entryPoint.weatherFallbackStore() }
+    val googleSharedConfig = remember(entryPoint) { entryPoint.googleWeatherSharedConfig() }
+
+    val fallbackMetrics = fallbackStore.getFallbackMetrics(
+        locationId = location.formattedId,
+        forecastSourceId = location.forecastSource
+    )
+    val metNetKeylessFallback = googleSharedConfig.getApiKeyOrDefault().isBlank()
+    val keylessMetNetLabel = stringResource(R.string.personal_metnet_keyless_nowcast_label)
 
     val spec = remember(
         screen,
@@ -130,6 +205,9 @@ fun ModelIndicatorChip(
         location.minutelySource,
         location.airQualitySource,
         loadedLiveAqiProviders,
+        fallbackMetrics,
+        metNetKeylessFallback,
+        keylessMetNetLabel,
         sourceManager
     ) {
         ModelIndicatorResolver.resolve(
@@ -138,6 +216,9 @@ fun ModelIndicatorChip(
             minutelySourceId = location.minutelySource,
             airQualitySourceId = location.airQualitySource,
             loadedLiveAqiProviders = loadedLiveAqiProviders,
+            fallbackMetrics = fallbackMetrics,
+            metNetKeylessFallback = metNetKeylessFallback,
+            keylessMetNetLabel = keylessMetNetLabel,
             resolveSourceName = { sourceId -> sourceManager.getSource(sourceId)?.name }
         )
     }
@@ -147,11 +228,31 @@ fun ModelIndicatorChip(
             R.string.personal_model_indicator_single,
             spec.modelName
         )
-        is ModelIndicatorSpec.ForecastAndNowcast -> stringResource(
-            R.string.personal_model_indicator_precip_dual,
-            spec.forecastName,
-            spec.nowcastName
+        is ModelIndicatorSpec.FallbackModel -> stringResource(
+            R.string.personal_model_indicator_fallback,
+            spec.fallbackProviderName,
+            spec.primaryModelName,
+            spec.missingMetricLabel
         )
+        is ModelIndicatorSpec.SingleWithPrecipProbFallback -> stringResource(
+            R.string.personal_model_indicator_precip_with_rain_prob_fallback,
+            spec.modelName,
+            spec.fallbackProviderName
+        )
+        is ModelIndicatorSpec.ForecastAndNowcast -> if (spec.rainProbFallbackProviderName == null) {
+            stringResource(
+                R.string.personal_model_indicator_precip_dual,
+                spec.forecastName,
+                spec.nowcastName
+            )
+        } else {
+            stringResource(
+                R.string.personal_model_indicator_precip_dual_with_rain_prob_fallback,
+                spec.forecastName,
+                spec.nowcastName,
+                spec.rainProbFallbackProviderName
+            )
+        }
         is ModelIndicatorSpec.AirQuality -> if (spec.liveProviders.isEmpty()) {
             stringResource(
                 R.string.personal_model_indicator_aqi_only,

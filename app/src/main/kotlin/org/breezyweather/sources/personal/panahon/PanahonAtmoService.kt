@@ -8,6 +8,7 @@ import breezyweather.domain.source.SourceFeature
 import breezyweather.domain.weather.wrappers.WeatherWrapper
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.reactivex.rxjava3.core.Observable
+import io.reactivex.rxjava3.schedulers.Schedulers
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
@@ -29,6 +30,7 @@ import retrofit2.Converter
 import retrofit2.Retrofit
 import retrofit2.adapter.rxjava3.RxJava3CallAdapterFactory
 import java.io.IOException
+import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -111,18 +113,18 @@ class PanahonAtmoService @Inject constructor(
 
     private val boundedClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS)
             .build()
     }
 
     private val directClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
             .cookieJar(inMemoryCookieJar)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS)
             .build()
     }
 
@@ -131,9 +133,15 @@ class PanahonAtmoService @Inject constructor(
         val fetchedAtMs: Long,
     )
 
+    private data class CachedRawForecast(
+        val rawJson: String,
+        val fetchedAtMs: Long,
+    )
+
     @Volatile
     private var cachedSession: CachedSession? = null
     private val sessionLock = Any()
+    private val rawForecastCache = ConcurrentHashMap<String, CachedRawForecast>()
 
     @Volatile
     private var cachedApiPair: Pair<String, PanahonAtmoApi>? = null
@@ -212,13 +220,13 @@ class PanahonAtmoService @Inject constructor(
             lon = location.longitude,
             model = activeModel,
             proxyKey = proxyKey
-        ).map { response ->
+        ).subscribeOn(Schedulers.io()).map { response ->
             val converted = PanahonAtmoConverter.convert(
                 response = response,
                 timeZone = location.timeZone
             )
             filterRequestedFeatures(converted, requestedFeatures)
-        }.onErrorResumeNext { error ->
+        }.subscribeOn(Schedulers.io()).onErrorResumeNext { error ->
             Observable.just(
                 WeatherWrapper(
                     failedFeatures = requestedFeatures.associateWith { error }
@@ -243,7 +251,7 @@ class PanahonAtmoService @Inject constructor(
                 timeZone = location.timeZone
             )
             filterRequestedFeatures(converted, requestedFeatures)
-        }.onErrorResumeNext { error ->
+        }.subscribeOn(Schedulers.io()).onErrorResumeNext { error ->
             Observable.just(
                 WeatherWrapper(
                     failedFeatures = requestedFeatures.associateWith { error }
@@ -257,17 +265,29 @@ class PanahonAtmoService @Inject constructor(
         longitude: Double,
         model: String,
     ): String {
+        val cacheKey = String.format(Locale.US, "%.2f_%.2f_%s", latitude, longitude, model)
+        val now = System.currentTimeMillis()
+        rawForecastCache[cacheKey]?.let { cached ->
+            if (now - cached.fetchedAtMs in 0L until FORECAST_CACHE_TTL_MS) {
+                return cached.rawJson
+            }
+        }
+
         val firstMeta = ensureSession(forceRefresh = false)
         val firstAttempt = executeDirectForecast(latitude, longitude, model, firstMeta)
         if (firstAttempt.isSuccess) {
-            return firstAttempt.getOrThrow()
+            return firstAttempt.getOrThrow().also {
+                rawForecastCache[cacheKey] = CachedRawForecast(it, System.currentTimeMillis())
+            }
         }
 
         val err = firstAttempt.exceptionOrNull()
         if (err is SessionRejectedException) {
             invalidateSession()
             val refreshedMeta = ensureSession(forceRefresh = true)
-            return executeDirectForecast(latitude, longitude, model, refreshedMeta).getOrThrow()
+            return executeDirectForecast(latitude, longitude, model, refreshedMeta).getOrThrow().also {
+                rawForecastCache[cacheKey] = CachedRawForecast(it, System.currentTimeMillis())
+            }
         }
         throw err ?: IOException("PANaHON direct fetch failed")
     }
@@ -490,6 +510,7 @@ class PanahonAtmoService @Inject constructor(
         private const val BROWSER_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
         private const val SESSION_TTL_MS = 45L * 60L * 1000L
+        private const val FORECAST_CACHE_TTL_MS = 30_000L
         private const val DEFAULT_MODEL = "atmo"
         private val VALID_MODELS = setOf("atmo", "ecmwf")
         private val HTTPS_URL_REGEX = Regex("^https://[^\\s]+$")

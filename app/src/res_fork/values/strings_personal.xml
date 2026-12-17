@@ -19,6 +19,10 @@
     <!-- Google Weather (WeatherNext / MetNet Global) -->
     <string name="personal_google_weather_api_key" translatable="false">Google Maps Weather API Key (Shared)</string>
     <string name="personal_google_metnet_api_key" translatable="false">Google Maps Weather API Key (MetNet / Shared)</string>
+    <string name="personal_google_metnet_api_key_summary" translatable="false">0–12h precipitation nowcast only (rain only, not full 7-day forecast). Uses keyless Open-Meteo 15m nowcasting automatically when blank; add optional free no-card Google Maps Demo Key for MetNet.</string>
+    <string name="personal_google_metnet_get_demo_key_title" translatable="false">Get free Google Maps Demo Key (no card)</string>
+    <string name="personal_google_metnet_get_demo_key_summary" translatable="false">Opens developers.google.com/maps/documentation/weather/get-demo-key (optional — keyless Open-Meteo 15m works out of the box)</string>
+    <string name="personal_metnet_keyless_nowcast_label" translatable="false">Open-Meteo 15m (Add free Google Demo Key for MetNet)</string>
     <string name="personal_google_weather_demo_key_summary" translatable="false">Shared by Google WeatherNext &amp; MetNet Global. Free no-card Maps Demo Key: developers.google.com/maps/documentation/weather/get-demo-key (or leave blank for ECMWF AIFS backup)</string>
     <string name="personal_google_weather_demo_key_placeholder" translatable="false">Optional — get free Maps Demo Key (no card)</string>
     <string name="personal_google_weather_ai_backup" translatable="false">Keyless AI Backup</string>
@@ -64,6 +68,8 @@
     <string name="personal_live_aqi_iqair_key" translatable="false">IQAir AirVisual API Key (Free)</string>
     <string name="personal_live_aqi_iqair_summary" translatable="false">Free Community key (no card): iqair.com/air-pollution-data-api</string>
     <string name="personal_live_aqi_iqair_placeholder" translatable="false">Optional — free Community API key</string>
+    <string name="personal_live_aqi_get_iqair_key_title" translatable="false">Get free IQAir key (no card)</string>
+    <string name="personal_live_aqi_get_iqair_key_summary" translatable="false">Opens dashboard.iqair.com — free Community API key for official /v2/nearest_city live AQI</string>
     <string name="personal_live_aqi_radius" translatable="false">Nearby Station Search Radius</string>
     <string-array name="personal_live_aqi_radius_values" translatable="false">
         <item>25</item>
@@ -122,9 +128,17 @@
 
     <!-- Active Model Indicator Pill -->
     <string name="personal_model_indicator_single" translatable="false">Model: %1$s</string>
+    <string name="personal_model_indicator_fallback" translatable="false">Model: %1$s (Fallback — %2$s lacks %3$s)</string>
     <string name="personal_model_indicator_precip_dual" translatable="false">Forecast: %1$s • Nowcast: %2$s</string>
+    <string name="personal_model_indicator_precip_with_rain_prob_fallback" translatable="false">Model: %1$s • Rain %%: %2$s (Fallback)</string>
+    <string name="personal_model_indicator_precip_dual_with_rain_prob_fallback" translatable="false">Forecast: %1$s • Nowcast: %2$s • Rain %%: %3$s (Fallback)</string>
     <string name="personal_model_indicator_aqi_only" translatable="false">Forecast: %1$s</string>
     <string name="personal_model_indicator_aqi_with_live" translatable="false">Forecast: %1$s • Live: %2$s</string>
+
+    <!-- Missing-Metric Fallback -->
+    <string name="personal_fallback_enable_title" translatable="false">Auto-fill missing metrics (UV, Pressure, Rain %)</string>
+    <string name="personal_fallback_enable_on" translatable="false">On · Automatically fills missing UV, Pressure, Rain %, Humidity, Cloud Cover, or Visibility from keyless Open-Meteo without overwriting primary model data</string>
+    <string name="personal_fallback_enable_off" translatable="false">Off · Only display fields returned directly by the selected forecast model</string>
 
     <!-- Multi-Model Compare -->
     <string name="personal_compare_models" translatable="false">Compare models</string>

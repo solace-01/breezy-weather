@@ -6,6 +6,8 @@ import breezyweather.domain.source.SourceContinent
 import breezyweather.domain.source.SourceFeature
 import breezyweather.domain.weather.wrappers.WeatherWrapper
 import io.reactivex.rxjava3.core.Observable
+import io.reactivex.rxjava3.schedulers.Schedulers
+import okhttp3.OkHttpClient
 import org.breezyweather.common.extensions.code
 import org.breezyweather.common.extensions.currentLocale
 import org.breezyweather.common.preference.Preference
@@ -21,6 +23,7 @@ import retrofit2.HttpException
 import retrofit2.Retrofit
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Named
 
@@ -31,6 +34,7 @@ import javax.inject.Named
  */
 class GoogleWeatherNextService @Inject constructor(
     private val sharedConfig: GoogleWeatherSharedConfig,
+    okHttpClient: OkHttpClient,
     @Named("JsonClient") client: Retrofit.Builder,
     private val ecmwfAifsService: EcmwfAifsService,
 ) : HttpSource(), WeatherSource, ConfigurableSource {
@@ -65,9 +69,18 @@ class GoogleWeatherNextService @Inject constructor(
         )
     )
 
+    private val boundedClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
+
     private val api: GoogleWeatherPersonalApi by lazy {
         client
             .baseUrl(GoogleWeatherSharedConfig.GOOGLE_WEATHER_BASE_URL)
+            .client(boundedClient)
             .build()
             .create(GoogleWeatherPersonalApi::class.java)
     }
@@ -99,7 +112,7 @@ class GoogleWeatherNextService @Inject constructor(
                 latitude = location.latitude,
                 longitude = location.longitude,
                 languageCode = languageCode
-            ).onErrorResumeNext { err ->
+            ).subscribeOn(Schedulers.io()).onErrorResumeNext { err ->
                 failedFeatures[SourceFeature.CURRENT] = err
                 Observable.just(GoogleCurrentConditionsResponse())
             }
@@ -113,7 +126,7 @@ class GoogleWeatherNextService @Inject constructor(
                 latitude = location.latitude,
                 longitude = location.longitude,
                 languageCode = languageCode
-            ).onErrorResumeNext { err ->
+            ).subscribeOn(Schedulers.io()).onErrorResumeNext { err ->
                 failedFeatures[SourceFeature.FORECAST] = err
                 Observable.just(emptyList())
             }
@@ -129,7 +142,7 @@ class GoogleWeatherNextService @Inject constructor(
                 languageCode = languageCode,
                 days = 10,
                 pageSize = 10
-            ).onErrorResumeNext { err ->
+            ).subscribeOn(Schedulers.io()).onErrorResumeNext { err ->
                 failedFeatures[SourceFeature.FORECAST] = err
                 Observable.just(GoogleDailyForecastResponse())
             }
@@ -143,7 +156,7 @@ class GoogleWeatherNextService @Inject constructor(
                 latitude = location.latitude,
                 longitude = location.longitude,
                 languageCode = languageCode
-            ).onErrorResumeNext { err ->
+            ).subscribeOn(Schedulers.io()).onErrorResumeNext { err ->
                 val isUnsupportedRegion = err is HttpException && (err.code() == 404 || err.code() == 400)
                 if (!isUnsupportedRegion) {
                     failedFeatures[SourceFeature.ALERT] = err
@@ -307,8 +320,8 @@ class GoogleWeatherNextService @Inject constructor(
 
     companion object {
         const val SOURCE_ID = "google_weathernext"
-        private const val MAX_HOURLY_HOURS = 120
+        private const val MAX_HOURLY_HOURS = 72
         private const val HOURLY_PAGE_SIZE = 24
-        private const val MAX_HOURLY_PAGES = 5
+        private const val MAX_HOURLY_PAGES = 3
     }
 }

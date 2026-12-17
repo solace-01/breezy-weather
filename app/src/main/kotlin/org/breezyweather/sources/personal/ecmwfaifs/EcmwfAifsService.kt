@@ -6,10 +6,13 @@ import breezyweather.domain.source.SourceContinent
 import breezyweather.domain.source.SourceFeature
 import breezyweather.domain.weather.wrappers.WeatherWrapper
 import io.reactivex.rxjava3.core.Observable
+import io.reactivex.rxjava3.schedulers.Schedulers
+import okhttp3.OkHttpClient
 import org.breezyweather.common.source.HttpSource
 import org.breezyweather.common.source.WeatherSource
 import retrofit2.Retrofit
 import java.util.TimeZone
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Named
 
@@ -18,6 +21,7 @@ import javax.inject.Named
  * Also serves as the built-in keyless AI backup when Google Weather has no API key or hits quota limits.
  */
 class EcmwfAifsService @Inject constructor(
+    okHttpClient: OkHttpClient,
     @Named("JsonClient") client: Retrofit.Builder,
 ) : HttpSource(), WeatherSource {
 
@@ -47,9 +51,18 @@ class EcmwfAifsService @Inject constructor(
         )
     )
 
+    private val boundedClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
+
     private val api: EcmwfAifsApi by lazy {
         client
             .baseUrl(OPEN_METEO_FORECAST_URL)
+            .client(boundedClient)
             .build()
             .create(EcmwfAifsApi::class.java)
     }
@@ -65,7 +78,7 @@ class EcmwfAifsService @Inject constructor(
             hourly = if (SourceFeature.FORECAST in requestedFeatures) HOURLY_VARIABLES else "",
             daily = if (SourceFeature.FORECAST in requestedFeatures) DAILY_VARIABLES else "",
             current = if (SourceFeature.CURRENT in requestedFeatures) CURRENT_VARIABLES else ""
-        ).map { response ->
+        ).subscribeOn(Schedulers.io()).map { response ->
             val converted = EcmwfAifsConverter.convert(response, location.timeZone)
             WeatherWrapper(
                 dailyForecast = if (SourceFeature.FORECAST in requestedFeatures) {

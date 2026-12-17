@@ -10,6 +10,8 @@ import org.breezyweather.common.preference.Preference
 import org.breezyweather.common.source.ConfigurableSource
 import org.breezyweather.common.source.Source
 import org.breezyweather.domain.settings.SourceConfigStore
+import org.breezyweather.personal.settings.PersonalActionPreference
+import org.breezyweather.personal.settings.openExternalUrl
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -117,6 +119,11 @@ class LiveAqiConfigSource @Inject constructor(
                 placeholder = context.getString(R.string.personal_live_aqi_iqair_placeholder),
                 onValueChanged = { iqAirApiKey = it }
             ),
+            PersonalActionPreference(
+                titleId = R.string.personal_live_aqi_get_iqair_key_title,
+                summaryId = R.string.personal_live_aqi_get_iqair_key_summary,
+                onClick = { openExternalUrl(context, IQAIR_DASHBOARD_URL) }
+            ),
             ListPreference(
                 titleId = R.string.personal_live_aqi_radius,
                 valueArrayId = R.array.personal_live_aqi_radius_values,
@@ -141,6 +148,7 @@ class LiveAqiConfigSource @Inject constructor(
         private const val KEY_IQAIR_KEY = "iqair_key"
         private const val KEY_RADIUS_KM = "search_radius_km"
         private const val DEFAULT_RADIUS_KM = "50"
+        private const val IQAIR_DASHBOARD_URL = "https://dashboard.iqair.com/"
         private val VALID_RADIUS_KEYS = setOf("25", "50", "100")
     }
 }

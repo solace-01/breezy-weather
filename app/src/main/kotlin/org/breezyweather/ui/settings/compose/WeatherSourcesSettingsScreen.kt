@@ -47,6 +47,10 @@ import org.breezyweather.common.source.NonFreeNetSource
 import org.breezyweather.common.source.RemovedSource
 import org.breezyweather.common.source.getName
 import org.breezyweather.domain.settings.SettingsManager
+// --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.personal.settings.PersonalActionPreference
+import org.breezyweather.personal.settings.PersonalSwitchPreference
+// --- END PERSONAL FORK HOOKUP ---
 import org.breezyweather.ui.common.composables.AlertDialogLink
 import org.breezyweather.ui.common.composables.SourceView
 import org.breezyweather.ui.common.widgets.Material3ExpressiveCardListItem
@@ -58,14 +62,17 @@ import org.breezyweather.ui.settings.preference.clickablePreferenceItem
 import org.breezyweather.ui.settings.preference.composables.EditTextPreferenceViewWithCard
 import org.breezyweather.ui.settings.preference.composables.ListPreferenceView
 import org.breezyweather.ui.settings.preference.composables.PreferenceScreen
+import org.breezyweather.ui.settings.preference.composables.PreferenceViewWithCard
 import org.breezyweather.ui.settings.preference.composables.SectionFooter
 import org.breezyweather.ui.settings.preference.composables.SectionHeader
+import org.breezyweather.ui.settings.preference.composables.SwitchPreferenceView
 import org.breezyweather.ui.settings.preference.editTextPreferenceItem
 import org.breezyweather.ui.settings.preference.largeSeparatorItem
 import org.breezyweather.ui.settings.preference.listPreferenceItem
 import org.breezyweather.ui.settings.preference.sectionFooterItem
 import org.breezyweather.ui.settings.preference.sectionHeaderItem
 import org.breezyweather.ui.settings.preference.smallSeparatorItem
+import org.breezyweather.ui.settings.preference.switchPreferenceItem
 import java.text.Collator
 
 @Composable
@@ -226,6 +233,35 @@ fun WeatherSourcesSettingsScreen(
                                     )
                                 }
                             }
+
+                            // --- PERSONAL FORK HOOKUP ---
+                            is PersonalSwitchPreference -> {
+                                switchPreferenceItem(preference.titleId) { id ->
+                                    SwitchPreferenceView(
+                                        titleId = id,
+                                        summaryOnId = preference.summaryOnId,
+                                        summaryOffId = preference.summaryOffId,
+                                        checked = preference.checked,
+                                        card = true,
+                                        isFirst = index == 0,
+                                        isLast = index == preferenceSource.getPreferences(context).lastIndex,
+                                        onValueChanged = preference.onValueChanged
+                                    )
+                                }
+                            }
+
+                            is PersonalActionPreference -> {
+                                clickablePreferenceItem(preference.titleId) { id ->
+                                    PreferenceViewWithCard(
+                                        titleId = id,
+                                        summaryId = preference.summaryId,
+                                        isFirst = index == 0,
+                                        isLast = index == preferenceSource.getPreferences(context).lastIndex,
+                                        onClick = preference.onClick
+                                    )
+                                }
+                            }
+                            // --- END PERSONAL FORK HOOKUP ---
                         }
                         if (index != preferenceSource.getPreferences(context).lastIndex) {
                             smallSeparatorItem()

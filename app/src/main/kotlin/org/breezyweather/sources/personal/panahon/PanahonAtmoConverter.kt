@@ -51,6 +51,12 @@ object PanahonAtmoConverter {
 
     private val HAS_TZ_REGEX = Regex(".*([Zz]|[+-]\\d{2}:?\\d{2})$")
     private val MANILA_TIMEZONE: TimeZone = TimeZone.getTimeZone("Asia/Manila")
+    private val MANILA_DATE_FORMAT = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
+            timeZone = MANILA_TIMEZONE
+            isLenient = false
+        }
+    }
     private val directJson = Json {
         ignoreUnknownKeys = true
         explicitNulls = false
@@ -462,11 +468,7 @@ object PanahonAtmoConverter {
         if (HAS_TZ_REGEX.matches(trimmed) || trimmed.contains('T')) {
             return parseIsoToDate(trimmed)
         }
-        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
-            timeZone = MANILA_TIMEZONE
-            isLenient = false
-        }
-        return runCatching { fmt.parse(trimmed) }.getOrNull()
+        return runCatching { MANILA_DATE_FORMAT.get()?.parse(trimmed) }.getOrNull()
     }
 
     internal fun parseIsoToDate(raw: String?): Date? {

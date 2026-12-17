@@ -160,7 +160,7 @@ class LiveAqiParsingAndSelectionTest {
                 latitude = 14.12,
                 longitude = 121.14,
                 distanceKm = 2.0,
-                observedAtEpochMs = nowMs - 30L * 3600_000L, // > 24h stale
+                observedAtEpochMs = nowMs - 4L * 3600_000L, // > 3h stale
                 breezyAqi = 20
             )
         )
@@ -378,6 +378,19 @@ class LiveAqiParsingAndSelectionTest {
         snapshot.nearestStation?.stationId shouldBe "dlsu-laguna"
 
         val onlyZeroSnapshot = snapshot.copy(stations = listOf(zeroSensor))
-        onlyZeroSnapshot.nearestStation?.stationId shouldBe "pinya-0"
+        onlyZeroSnapshot.nearestStation shouldBe null
+
+        // When primary radius only has a faulty 0.0 sensor, expand to fallback radius for healthy station
+        val (_, expanded) = AqiGeoAndScaleUtils.selectNearestStations(
+            candidates = listOf(
+                zeroSensor.copy(distanceKm = 5.0),
+                validSensor.copy(distanceKm = 65.0)
+            ),
+            primaryRadiusKm = 50,
+            fallbackRadiusKm = 100,
+            nowEpochMs = nowMs
+        )
+        expanded shouldHaveSize 2
+        expanded[0].stationId shouldBe "dlsu-laguna"
     }
 }

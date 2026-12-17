@@ -18,7 +18,7 @@ data class GeoBoundingBox(
 object AqiGeoAndScaleUtils {
 
     private const val EARTH_RADIUS_KM = 6371.0
-    private const val DEFAULT_MAX_AGE_MS = 24L * 3600_000L
+    private const val DEFAULT_MAX_AGE_MS = 3L * 3600_000L
 
     private data class EpaBreakpoint(
         val cLow: Double,
@@ -178,7 +178,7 @@ object AqiGeoAndScaleUtils {
             )
 
         val withinPrimary = valid.filter { it.distanceKm <= primaryRadiusKm }
-        return if (withinPrimary.isNotEmpty()) {
+        return if (withinPrimary.any { !it.isSuspectedZeroSensor }) {
             primaryRadiusKm to withinPrimary
         } else {
             effectiveFallback to valid

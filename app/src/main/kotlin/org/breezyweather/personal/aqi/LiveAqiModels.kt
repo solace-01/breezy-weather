@@ -51,5 +51,5 @@ data class LiveAqiSnapshot(
     val providerErrors: Map<LiveAqiProvider, String> = emptyMap(),
 ) {
     val nearestStation: LiveAqiStationReading?
-        get() = stations.firstOrNull { !it.isSuspectedZeroSensor } ?: stations.firstOrNull()
+        get() = stations.firstOrNull { !it.isSuspectedZeroSensor }
 }

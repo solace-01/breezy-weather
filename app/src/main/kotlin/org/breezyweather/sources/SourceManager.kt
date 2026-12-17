@@ -117,6 +117,7 @@ import org.breezyweather.sources.openweather.OpenWeatherService
 import org.breezyweather.sources.pagasa.PagasaService
 // --- PERSONAL FORK HOOKUP ---
 import org.breezyweather.personal.aqi.LiveAqiConfigSource
+import org.breezyweather.personal.fallback.PersonalFallbackConfigSource
 import org.breezyweather.sources.personal.aqi.NasaGeosCfAqiService
 import org.breezyweather.sources.personal.ecmwfaifs.EcmwfAifsService
 import org.breezyweather.sources.personal.googleweather.GoogleMetNetService
@@ -225,6 +226,7 @@ class SourceManager @Inject constructor(
     nasaGeosCfAqiService: NasaGeosCfAqiService,
     openMeteoEnsembleService: OpenMeteoEnsembleService,
     panahonAtmoService: PanahonAtmoService,
+    personalFallbackConfigSource: PersonalFallbackConfigSource,
     // --- END PERSONAL FORK HOOKUP ---
 ) {
     // Location sources
@@ -361,6 +363,7 @@ class SourceManager @Inject constructor(
         addAll(broadcastSourceList)
         // --- PERSONAL FORK HOOKUP ---
         add(liveAqiConfigSource)
+        add(personalFallbackConfigSource)
         // --- END PERSONAL FORK HOOKUP ---
     }.toImmutableList()
 

@@ -45,12 +45,13 @@ class GoogleWeatherSharedConfig @Inject constructor(
     fun buildApiKeyPreference(
         context: Context,
         @StringRes titleId: Int = R.string.personal_google_weather_api_key,
+        @StringRes emptySummaryId: Int = R.string.personal_google_weather_demo_key_summary,
     ): EditTextPreference {
         return EditTextPreference(
             titleId = titleId,
             summary = { c, content ->
                 if (content.trim().isEmpty()) {
-                    c.getString(R.string.personal_google_weather_demo_key_summary)
+                    c.getString(emptySummaryId)
                 } else {
                     "••••••••"
                 }
