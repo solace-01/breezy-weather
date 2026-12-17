@@ -30,6 +30,7 @@ import org.breezyweather.common.options.appearance.BackgroundAnimationMode
 import org.breezyweather.common.options.appearance.CardDisplay
 import org.breezyweather.common.options.appearance.DailyTrendDisplay
 import org.breezyweather.common.options.appearance.HourlyTrendDisplay
+import org.breezyweather.sources.personal.googleweather.GoogleWeatherSharedConfig
 import org.breezyweather.unit.distance.DistanceUnit
 import org.breezyweather.unit.precipitation.PrecipitationUnit
 import org.breezyweather.unit.pressure.PressureUnit
@@ -202,7 +203,9 @@ class SettingsManager private constructor(
             config.edit().putString("default_weather_source", value).apply()
             notifySettingsChanged()
         }
-        get() = config.getString("default_weather_source", null) ?: BuildConfig.DEFAULT_FORECAST_SOURCE
+        get() = GoogleWeatherSharedConfig.migrateLegacySourceId(
+            config.getString("default_weather_source", null) ?: BuildConfig.DEFAULT_FORECAST_SOURCE
+        )
 
     // unit.
     var temperatureUnit: TemperatureUnit?

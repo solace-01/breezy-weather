@@ -121,6 +121,7 @@ import org.breezyweather.sources.personal.aqi.NasaGeosCfAqiService
 import org.breezyweather.sources.personal.ecmwfaifs.EcmwfAifsService
 import org.breezyweather.sources.personal.googleweather.GoogleMetNetService
 import org.breezyweather.sources.personal.googleweather.GoogleWeatherNextService
+import org.breezyweather.sources.personal.googleweather.GoogleWeatherSharedConfig
 import org.breezyweather.sources.personal.openmeteoensemble.OpenMeteoEnsembleService
 import org.breezyweather.sources.personal.panahon.PanahonAtmoService
 // --- END PERSONAL FORK HOOKUP ---
@@ -364,11 +365,7 @@ class SourceManager @Inject constructor(
     }.toImmutableList()
 
     private fun resolvePersonalSourceId(id: String): String {
-        return if (id == "google_weather_personal") {
-            GoogleWeatherNextService.SOURCE_ID
-        } else {
-            id
-        }
+        return GoogleWeatherSharedConfig.migrateLegacySourceId(id)
     }
 
     fun getSource(id: String): Source? {

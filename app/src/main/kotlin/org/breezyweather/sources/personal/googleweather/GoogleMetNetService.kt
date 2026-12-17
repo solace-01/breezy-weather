@@ -6,6 +6,7 @@ import breezyweather.domain.source.SourceContinent
 import breezyweather.domain.source.SourceFeature
 import breezyweather.domain.weather.wrappers.WeatherWrapper
 import io.reactivex.rxjava3.core.Observable
+import org.breezyweather.R
 import org.breezyweather.common.extensions.code
 import org.breezyweather.common.extensions.currentLocale
 import org.breezyweather.common.preference.Preference
@@ -188,7 +189,12 @@ class GoogleMetNetService @Inject constructor(
         get() = !isConfigured
 
     override fun getPreferences(context: Context): List<Preference> {
-        return listOf(sharedConfig.buildApiKeyPreference(context))
+        return listOf(
+            sharedConfig.buildApiKeyPreference(
+                context = context,
+                titleId = R.string.personal_google_metnet_api_key
+            )
+        )
     }
 
     companion object {

@@ -119,13 +119,17 @@ class OpenMeteoEnsembleService @Inject constructor(
     private val config = SourceConfigStore(context, id)
 
     private var selectedModel: String
-        get() = config.getString("model", null) ?: DEFAULT_MODEL
+        get() = config.getString("model", null)
+            ?.takeIf { it in VALID_MODELS }
+            ?: DEFAULT_MODEL
         set(value) {
             config.edit().putString("model", value).apply()
         }
 
     private var selectedHeadlineStat: String
-        get() = config.getString("headline_stat", null) ?: DEFAULT_HEADLINE_STAT
+        get() = config.getString("headline_stat", null)
+            ?.takeIf { it in VALID_HEADLINE_STATS }
+            ?: DEFAULT_HEADLINE_STAT
         set(value) {
             config.edit().putString("headline_stat", value).apply()
         }
@@ -159,6 +163,8 @@ class OpenMeteoEnsembleService @Inject constructor(
         internal const val OPEN_METEO_ENSEMBLE_BASE_URL = "https://ensemble-api.open-meteo.com/v1/"
         internal const val DEFAULT_MODEL = "ecmwf_ifs025"
         private const val DEFAULT_HEADLINE_STAT = "mean"
+        private val VALID_MODELS = setOf("ecmwf_ifs025", "gfs_seamless", "icon_seamless")
+        private val VALID_HEADLINE_STATS = setOf("mean", "p50")
         internal const val DEFAULT_FORECAST_DAYS = 7
         internal const val HOURLY_VARIABLES =
             "temperature_2m,precipitation,wind_speed_10m,wind_direction_10m,relative_humidity_2m,pressure_msl,weather_code"

@@ -47,7 +47,9 @@ class LiveAqiConfigSource @Inject constructor(
         }
 
     var searchRadiusKmKey: String
-        get() = config.getString(KEY_RADIUS_KM, null) ?: DEFAULT_RADIUS_KM
+        get() = config.getString(KEY_RADIUS_KM, null)
+            ?.takeIf { it in VALID_RADIUS_KEYS }
+            ?: DEFAULT_RADIUS_KM
         set(value) {
             config.edit().putString(KEY_RADIUS_KM, value).apply()
         }
@@ -139,5 +141,6 @@ class LiveAqiConfigSource @Inject constructor(
         private const val KEY_IQAIR_KEY = "iqair_key"
         private const val KEY_RADIUS_KM = "search_radius_km"
         private const val DEFAULT_RADIUS_KM = "50"
+        private val VALID_RADIUS_KEYS = setOf("25", "50", "100")
     }
 }

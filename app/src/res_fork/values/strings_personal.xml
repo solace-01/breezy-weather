@@ -18,6 +18,7 @@
 
     <!-- Google Weather (WeatherNext / MetNet Global) -->
     <string name="personal_google_weather_api_key" translatable="false">Google Maps Weather API Key (Shared)</string>
+    <string name="personal_google_metnet_api_key" translatable="false">Google Maps Weather API Key (MetNet / Shared)</string>
     <string name="personal_google_weather_demo_key_summary" translatable="false">Shared by Google WeatherNext &amp; MetNet Global. Free no-card Maps Demo Key: developers.google.com/maps/documentation/weather/get-demo-key (or leave blank for ECMWF AIFS backup)</string>
     <string name="personal_google_weather_demo_key_placeholder" translatable="false">Optional — get free Maps Demo Key (no card)</string>
     <string name="personal_google_weather_ai_backup" translatable="false">Keyless AI Backup</string>

@@ -1,6 +1,7 @@
 package org.breezyweather.sources.personal.googleweather
 
 import android.content.Context
+import androidx.annotation.StringRes
 import dagger.hilt.android.qualifiers.ApplicationContext
 import org.breezyweather.BuildConfig
 import org.breezyweather.R
@@ -28,7 +29,9 @@ class GoogleWeatherSharedConfig @Inject constructor(
         }
 
     var aiFallbackMode: String
-        get() = config.getString(KEY_AI_FALLBACK, null) ?: FALLBACK_ECMWF_AIFS
+        get() = config.getString(KEY_AI_FALLBACK, null)
+            ?.takeIf { it in VALID_FALLBACK_MODES }
+            ?: FALLBACK_ECMWF_AIFS
         set(value) {
             config.edit().putString(KEY_AI_FALLBACK, value).apply()
         }
@@ -39,9 +42,12 @@ class GoogleWeatherSharedConfig @Inject constructor(
         return apikey.ifBlank { BuildConfig.GOOGLE_WEATHER_PERSONAL_KEY.trim() }
     }
 
-    fun buildApiKeyPreference(context: Context): EditTextPreference {
+    fun buildApiKeyPreference(
+        context: Context,
+        @StringRes titleId: Int = R.string.personal_google_weather_api_key,
+    ): EditTextPreference {
         return EditTextPreference(
-            titleId = R.string.personal_google_weather_api_key,
+            titleId = titleId,
             summary = { c, content ->
                 if (content.trim().isEmpty()) {
                     c.getString(R.string.personal_google_weather_demo_key_summary)
@@ -72,5 +78,10 @@ class GoogleWeatherSharedConfig @Inject constructor(
         private const val KEY_AI_FALLBACK = "ai_fallback_mode"
         private const val FALLBACK_ECMWF_AIFS = "ecmwf_aifs"
         private const val FALLBACK_DISABLED = "disabled"
+        private val VALID_FALLBACK_MODES = setOf(FALLBACK_ECMWF_AIFS, FALLBACK_DISABLED)
+
+        fun migrateLegacySourceId(id: String): String {
+            return if (id == SHARED_CONFIG_ID) GoogleWeatherNextService.SOURCE_ID else id
+        }
     }
 }

@@ -418,7 +418,9 @@ class PanahonAtmoService @Inject constructor(
         }
 
     private var selectedModel: String
-        get() = config.getString("model", null) ?: DEFAULT_MODEL
+        get() = config.getString("model", null)
+            ?.takeIf { it in VALID_MODELS }
+            ?: DEFAULT_MODEL
         set(value) {
             config.edit().putString("model", value).apply()
         }
@@ -489,6 +491,7 @@ class PanahonAtmoService @Inject constructor(
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
         private const val SESSION_TTL_MS = 45L * 60L * 1000L
         private const val DEFAULT_MODEL = "atmo"
+        private val VALID_MODELS = setOf("atmo", "ecmwf")
         private val HTTPS_URL_REGEX = Regex("^https://[^\\s]+$")
 
         internal fun isPhilippinesLocation(location: Location): Boolean {
