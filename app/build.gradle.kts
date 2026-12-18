@@ -23,8 +23,7 @@ configure<ApplicationExtension> {
     namespace = "org.breezyweather"
 
     defaultConfig {
-        applicationId = "org.breezyweather"
-        applicationIdSuffix = ".solace"
+        applicationId = "io.solace.weather"
         versionCode = 60203
         versionName = "6.2.3"
 

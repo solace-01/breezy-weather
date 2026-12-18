@@ -55,7 +55,7 @@ class PersonalSourcesIntegrityTest {
         resetSettingsManagerSingleton()
         prefsBackingStores = mutableMapOf()
         context = mockk(relaxed = true) {
-            every { packageName } returns "org.breezyweather.solace.debug"
+            every { packageName } returns "io.solace.weather.debug"
             every { getString(any()) } answers { "str_${firstArg<Int>()}" }
             every { getSharedPreferences(any(), any()) } answers {
                 val storeName = firstArg<String>()
