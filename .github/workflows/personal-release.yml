@@ -1,0 +1,235 @@
+name: Publish Breezy Solace Release
+
+on:
+  push:
+    tags:
+      - "solace-v*"
+  workflow_dispatch:
+    inputs:
+      release_revision:
+        description: "Optional personal revision number (e.g. 2 for -r2). Leave blank to use personal-release.properties."
+        type: string
+        required: false
+        default: ""
+      release_notes:
+        description: "Optional plain-English changelog notes for this release."
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: personal-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  LOCKED_SIGNING_SHA256: "63628743d08b990fa72ce557f0268037fb94e3a2f82e9a635f6d07ec40892af3"
+
+jobs:
+  release:
+    name: Test, Sign & Publish Breezy Solace Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify branch or release tag
+        run: |
+          set -e
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.ref_name }}" != "personal" ]; then
+            echo "::error::Manual releases must be run from branch 'personal' (got '${{ github.ref_name }}')."
+            exit 1
+          fi
+
+      - name: Verify required release signing secrets
+        run: |
+          set -e
+          missing=0
+          for var in RELEASE_KEYSTORE_BASE64 RELEASE_KEYSTORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do
+            if [ -z "${!var}" ]; then
+              echo "::error::Missing required repository secret: $var"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+
+      - name: Determine release version, revision, and tag
+        id: meta
+        run: |
+          set -e
+          UPSTREAM_VERSION=$(grep -E '^\s*versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          PROP_REVISION=$(grep -E '^\s*personal\.releaseRevision\s*=' personal-release.properties 2>/dev/null | head -n 1 | cut -d= -f2 | tr -d '[:space:]' || true)
+          PROP_REVISION="${PROP_REVISION:-1}"
+
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${{ github.ref_name }}"
+            if [[ "$TAG" =~ -r([0-9]+)$ ]]; then
+              REVISION="${BASH_REMATCH[1]}"
+            else
+              REVISION="$PROP_REVISION"
+            fi
+          else
+            INPUT_REV="${{ inputs.release_revision }}"
+            if [ -n "$INPUT_REV" ]; then
+              REVISION="$INPUT_REV"
+            else
+              REVISION="$PROP_REVISION"
+            fi
+            TAG="solace-v${UPSTREAM_VERSION}-r${REVISION}"
+          fi
+
+          echo "upstream_version=$UPSTREAM_VERSION" >> "$GITHUB_OUTPUT"
+          echo "revision=$REVISION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Release tag: $TAG (upstream $UPSTREAM_VERSION, revision r$REVISION)"
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare optional local.properties
+        run: |
+          set -e
+          rm -f local.properties
+          write_prop() {
+            if [ -n "$2" ]; then
+              printf '%s=%s\n' "$1" "$2" >> local.properties
+            fi
+          }
+          write_prop "breezy.personal.googleweather.key" "$GOOGLE_WEATHER_PERSONAL_KEY"
+          write_prop "breezy.personal.panahon.proxyUrl" "$PANAHON_ATMO_PROXY_URL"
+          write_prop "breezy.personal.panahon.proxyKey" "$PANAHON_ATMO_PROXY_KEY"
+          write_prop "breezy.personal.waqi.token" "$WAQI_PERSONAL_TOKEN"
+          write_prop "breezy.personal.openaq.key" "$OPENAQ_PERSONAL_KEY"
+          write_prop "breezy.personal.iqair.key" "$IQAIR_PERSONAL_KEY"
+        env:
+          GOOGLE_WEATHER_PERSONAL_KEY: ${{ secrets.GOOGLE_WEATHER_PERSONAL_KEY }}
+          PANAHON_ATMO_PROXY_URL: ${{ secrets.PANAHON_ATMO_PROXY_URL }}
+          PANAHON_ATMO_PROXY_KEY: ${{ secrets.PANAHON_ATMO_PROXY_KEY }}
+          WAQI_PERSONAL_TOKEN: ${{ secrets.WAQI_PERSONAL_TOKEN }}
+          OPENAQ_PERSONAL_KEY: ${{ secrets.OPENAQ_PERSONAL_KEY }}
+          IQAIR_PERSONAL_KEY: ${{ secrets.IQAIR_PERSONAL_KEY }}
+
+      - name: Run unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew testBasicDebugUnitTest
+
+      - name: Decode encrypted release keystore
+        run: |
+          set -e
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > app/personal-release.jks
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+
+      - name: Assemble signed basicRelease APKs
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleBasicRelease -PpersonalReleaseRevision=${{ steps.meta.outputs.revision }}
+        env:
+          RELEASE_KEYSTORE_PATH: app/personal-release.jks
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+
+      - name: Verify APK signatures match locked SHA-256 fingerprint
+        run: |
+          set -e
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under ANDROID_HOME=$ANDROID_HOME"
+            exit 1
+          fi
+
+          for apk in \
+            "app/build/outputs/apk/basic/release/app-basic-arm64-v8a-release.apk" \
+            "app/build/outputs/apk/basic/release/app-basic-universal-release.apk"; do
+            if [ ! -f "$apk" ]; then
+              echo "::error::Expected signed APK not found: $apk"
+              exit 1
+            fi
+            CERT_OUT=$("$APKSIGNER" verify --print-certs "$apk")
+            echo "Verified: $apk"
+            ACTUAL_SHA=$(printf '%s\n' "$CERT_OUT" | grep -i "SHA-256 digest:" | head -n 1 | awk '{print tolower($NF)}')
+            if [ "$ACTUAL_SHA" != "$LOCKED_SIGNING_SHA256" ]; then
+              echo "::error::Signature mismatch for $apk! Expected $LOCKED_SIGNING_SHA256, got $ACTUAL_SHA"
+              exit 1
+            fi
+          done
+          echo "All release APKs match locked signing SHA-256: $LOCKED_SIGNING_SHA256"
+
+      - name: Clean up temporary keystore and local.properties
+        if: always()
+        run: rm -f app/personal-release.jks local.properties
+
+      - name: Publish signed APKs to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          UPSTREAM_VERSION: ${{ steps.meta.outputs.upstream_version }}
+          REVISION: ${{ steps.meta.outputs.revision }}
+          CUSTOM_NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -e
+          ARM64_APK="app/build/outputs/apk/basic/release/app-basic-arm64-v8a-release.apk"
+          UNIVERSAL_APK="app/build/outputs/apk/basic/release/app-basic-universal-release.apk"
+
+          NOTES_FILE=$(mktemp)
+          {
+            echo "## Breezy Solace v${UPSTREAM_VERSION}-r${REVISION}"
+            echo ""
+            if [ -n "$CUSTOM_NOTES" ]; then
+              echo "$CUSTOM_NOTES"
+              echo ""
+            else
+              echo "Signed personal release built from branch \`personal\` (based on Breezy Weather v${UPSTREAM_VERSION})."
+              echo ""
+            fi
+            echo "### Which file to download on your phone"
+            echo "- **\`app-basic-arm64-v8a-release.apk\`** — Recommended for almost all modern Android phones (smaller download)."
+            echo "- **\`app-basic-universal-release.apk\`** — Universal fallback if your device uses a different CPU architecture."
+            echo ""
+            echo "### Locked Signing Verification"
+            echo "- Package ID: \`org.breezyweather.solace\`"
+            echo "- Signing SHA-256: \`${LOCKED_SIGNING_SHA256}\`"
+          } > "$NOTES_FILE"
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              gh release upload "$RELEASE_TAG" "$ARM64_APK" "$UNIVERSAL_APK" --clobber
+            else
+              echo "Release $RELEASE_TAG already exists; uploading any missing assets without overwriting existing ones."
+              EXISTING_ASSETS=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+              if ! printf '%s\n' "$EXISTING_ASSETS" | grep -qx "app-basic-arm64-v8a-release.apk"; then
+                gh release upload "$RELEASE_TAG" "$ARM64_APK"
+              fi
+              if ! printf '%s\n' "$EXISTING_ASSETS" | grep -qx "app-basic-universal-release.apk"; then
+                gh release upload "$RELEASE_TAG" "$UNIVERSAL_APK"
+              fi
+            fi
+          else
+            gh release create "$RELEASE_TAG" \
+              "$ARM64_APK" \
+              "$UNIVERSAL_APK" \
+              --target personal \
+              --title "Breezy Solace v${UPSTREAM_VERSION}-r${REVISION}" \
+              --notes-file "$NOTES_FILE"
+          fi
+          rm -f "$NOTES_FILE"

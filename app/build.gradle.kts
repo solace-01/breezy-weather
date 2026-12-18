@@ -52,15 +52,47 @@ configure<ApplicationExtension> {
     }
 
     // --- PERSONAL FORK HOOKUP ---
+    val personalReleaseProps = Properties()
+    val personalReleasePropsFile = project.rootProject.file("personal-release.properties")
+    if (personalReleasePropsFile.canRead()) {
+        personalReleasePropsFile.inputStream().use { personalReleaseProps.load(it) }
+    }
+    val upstreamVersionCode = defaultConfig.versionCode ?: 1
+    val personalReleaseRevision = (
+        (project.findProperty("personalReleaseRevision") as String?)
+            ?: personalReleaseProps.getProperty("personal.releaseRevision")
+            ?: "1"
+        ).trim().toIntOrNull()?.coerceIn(1, 99) ?: 1
+    val explicitPersonalVersionCode = (project.findProperty("personalVersionCode") as String?)
+        ?.trim()?.toIntOrNull()
+    val computedPersonalVersionCode = (upstreamVersionCode * 100) + personalReleaseRevision
+    defaultConfig.versionCode = maxOf(
+        upstreamVersionCode,
+        explicitPersonalVersionCode ?: computedPersonalVersionCode
+    )
+    defaultConfig.versionName = "${defaultConfig.versionName}-solace.r$personalReleaseRevision"
+
     val keystoreProperties = Properties()
     val keystorePropsFile = project.rootProject.file("keystore.properties")
     if (keystorePropsFile.canRead()) {
-        keystoreProperties.load(keystorePropsFile.inputStream())
+        keystorePropsFile.inputStream().use { keystoreProperties.load(it) }
     }
-    val personalStoreFileProp = keystoreProperties.getProperty("storeFile")?.trim().orEmpty()
-    val personalStorePassProp = keystoreProperties.getProperty("storePassword")?.trim().orEmpty()
-    val personalKeyAliasProp = keystoreProperties.getProperty("keyAlias")?.trim().orEmpty()
-    val personalKeyPassProp = keystoreProperties.getProperty("keyPassword")?.trim().orEmpty()
+    val personalStoreFileProp = (
+        keystoreProperties.getProperty("storeFile")
+            ?: System.getenv("RELEASE_KEYSTORE_PATH")
+        )?.trim().orEmpty()
+    val personalStorePassProp = (
+        keystoreProperties.getProperty("storePassword")
+            ?: System.getenv("RELEASE_KEYSTORE_PASSWORD")
+        )?.trim().orEmpty()
+    val personalKeyAliasProp = (
+        keystoreProperties.getProperty("keyAlias")
+            ?: System.getenv("RELEASE_KEY_ALIAS")
+        )?.trim().orEmpty()
+    val personalKeyPassProp = (
+        keystoreProperties.getProperty("keyPassword")
+            ?: System.getenv("RELEASE_KEY_PASSWORD")
+        )?.trim().orEmpty()
     val personalKeystoreFile = if (personalStoreFileProp.isNotEmpty()) {
         project.file(personalStoreFileProp).takeIf { it.isFile }
             ?: project.rootProject.file(personalStoreFileProp).takeIf { it.isFile }
@@ -81,6 +113,19 @@ configure<ApplicationExtension> {
             }
         }
     }
+    val hasPersonalReleaseSigning = signingConfigs.findByName("personalRelease") != null
+    val releaseTaskPattern = Regex("^(pre|assemble|bundle|package|sign).*Release(Build)?$")
+    project.tasks.configureEach {
+        if (releaseTaskPattern.matches(name) && !hasPersonalReleaseSigning) {
+            doFirst {
+                throw GradleException(
+                    "Personal release signing config is missing! Refusing to build an unsigned or debug-signed " +
+                        "release APK (would cause Android signature mismatch). Provide keystore.properties + " +
+                        "app/personal-release.jks locally, or RELEASE_KEYSTORE_* env/secrets in CI."
+                )
+            }
+        }
+    }
     // --- END PERSONAL FORK HOOKUP ---
 
     buildTypes {
@@ -95,9 +140,7 @@ configure<ApplicationExtension> {
             isCrunchPngs = false // No need to do that, we already optimized them
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // --- PERSONAL FORK HOOKUP ---
-            signingConfigs.findByName("personalRelease")?.let {
-                signingConfig = it
-            }
+            signingConfig = signingConfigs.findByName("personalRelease")
             // --- END PERSONAL FORK HOOKUP ---
         }
     }

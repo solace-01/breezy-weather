@@ -30,3 +30,4 @@ Use this procedure when the user asks to sync or update their fork from upstream
 8. **Report in plain English**:
    - Summarize how many upstream commits were pulled, any conflicts resolved, the backup tag name, build pass/fail status, and the exact debug APK path.
    - Do not push (and never force-push) `personal` to `origin` without explicit user approval.
+   - Note: Once ready to ship a signed phone update after syncing, run `/publish-release` (`.agents/skills/publish-release/SKILL.md`) to bump `personal.releaseRevision` (resetting to `1` if upstream bumped `versionCode`), verify the locked signing fingerprint, and publish downloadable APKs to GitHub Releases.
