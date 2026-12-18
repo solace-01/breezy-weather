@@ -280,12 +280,12 @@ class LiveAqiRepository @Inject constructor(
         return readings
     }
 
-    private fun fetchOpenAq(
+    private suspend fun fetchOpenAq(
         latitude: Double,
         longitude: Double,
         fallbackRadiusKm: Int,
         apiKey: String,
-    ): List<LiveAqiStationReading> {
+    ): List<LiveAqiStationReading> = coroutineScope {
         val bbox = AqiGeoAndScaleUtils.boundingBox(latitude, longitude, fallbackRadiusKm.toDouble())
         val locationsUrl = String.format(
             Locale.US,
@@ -302,14 +302,16 @@ class LiveAqiRepository @Inject constructor(
             .filter { it.distanceKm <= fallbackRadiusKm }
             .take(MAX_OPENAQ_LOCATIONS_TO_QUERY)
 
-        if (nearestMeta.isEmpty()) return emptyList()
+        if (nearestMeta.isEmpty()) return@coroutineScope emptyList()
 
-        return nearestMeta.mapNotNull { meta ->
-            val latestUrl = "https://api.openaq.org/v3/locations/${meta.id}/latest"
-            runCatching { executeGet(latestUrl, headers) }
-                .getOrNull()
-                ?.let { latestBody -> LiveAqiProviderParsers.parseOpenAqLatest(meta, latestBody) }
-        }
+        nearestMeta.map { meta ->
+            async {
+                val latestUrl = "https://api.openaq.org/v3/locations/${meta.id}/latest"
+                runCatching { executeGet(latestUrl, headers) }
+                    .getOrNull()
+                    ?.let { latestBody -> LiveAqiProviderParsers.parseOpenAqLatest(meta, latestBody) }
+            }
+        }.awaitAll().filterNotNull()
     }
 
     private fun fetchIqAir(

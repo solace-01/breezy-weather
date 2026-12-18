@@ -433,4 +433,15 @@ object ThresholdAlertEvaluator {
         val winEnd = if (sorted[endIdx] > winStart) sorted[endIdx] else winStart + HOUR_MS
         return winStart to winEnd
     }
+
+    fun shouldShowOngoingEndTime(trigger: ThresholdAlertTrigger): Boolean {
+        if (!trigger.isCurrent) return false
+        if (trigger.windowEndEpochMs <= trigger.peakTimestampEpochMs) return false
+        if (trigger.isLiveAqiStation &&
+            trigger.windowEndEpochMs <= trigger.windowStartEpochMs + HOUR_MS
+        ) {
+            return false
+        }
+        return true
+    }
 }

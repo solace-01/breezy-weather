@@ -19,6 +19,7 @@ import org.breezyweather.domain.weather.model.getIndex
 import org.breezyweather.sources.SourceManager
 import org.breezyweather.sources.personal.googleweather.GoogleMetNetService
 import org.breezyweather.sources.personal.googleweather.GoogleWeatherNextService
+import org.breezyweather.sources.personal.panahon.PanahonAtmoService
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -62,10 +63,11 @@ class ModelCompareRepository internal constructor(
                 if (!supportsForecast && !supportsAqi && !supportsMetNetShortRange) return@runCatching
 
                 val configured = (source !is ConfigurableSource) || source.isConfigured
+                val displayName = (source as? PanahonAtmoService)?.getActiveModelDisplayName() ?: source.name
                 options += CompareModelOption(
                     compareId = source.id,
                     sourceId = source.id,
-                    displayName = source.name,
+                    displayName = displayName,
                     isConfigured = configured,
                     supportsForecast = supportsForecast || supportsMetNetShortRange,
                     supportsAirQuality = supportsAqi
@@ -279,7 +281,13 @@ class ModelCompareRepository internal constructor(
     }
 
     private fun cacheKey(location: Location, compareId: String): String {
-        return String.format(Locale.US, "%.2f_%.2f_%s", location.latitude, location.longitude, compareId)
+        val modelSuffix = if (compareId == "panahon_atmo") {
+            val active = (sourceManager.getSource(compareId) as? PanahonAtmoService)?.getActiveModelId().orEmpty()
+            if (active.isNotEmpty()) "_$active" else ""
+        } else {
+            ""
+        }
+        return String.format(Locale.US, "%.2f_%.2f_%s%s", location.latitude, location.longitude, compareId, modelSuffix)
     }
 
     companion object {

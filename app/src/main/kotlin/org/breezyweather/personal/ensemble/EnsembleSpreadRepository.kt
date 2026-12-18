@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.rx3.awaitFirst
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
 import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadExtractor
 import org.breezyweather.personal.ui.uncertainty.SpreadMetric
 import org.breezyweather.sources.personal.openmeteoensemble.OpenMeteoEnsembleApi
@@ -18,6 +19,7 @@ import org.breezyweather.sources.personal.openmeteoensemble.json.OpenMeteoEnsemb
 import retrofit2.Retrofit
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
@@ -39,25 +41,12 @@ class EnsembleSpreadRepository internal constructor(
     @Inject
     constructor(
         @ApplicationContext context: Context,
+        okHttpClient: OkHttpClient,
         @Named("JsonClient") client: Retrofit.Builder,
         cacheStore: EnsembleCacheStore,
     ) : this(
         cacheStore = cacheStore,
-        fetcher = { lat, lon, modelId ->
-            val api = client
-                .baseUrl(OpenMeteoEnsembleService.OPEN_METEO_ENSEMBLE_BASE_URL)
-                .build()
-                .create(OpenMeteoEnsembleApi::class.java)
-            withTimeout(FETCH_TIMEOUT_MS) {
-                api.getEnsembleForecast(
-                    latitude = lat,
-                    longitude = lon,
-                    hourly = OpenMeteoEnsembleService.HOURLY_VARIABLES,
-                    models = modelId,
-                    forecastDays = OpenMeteoEnsembleService.DEFAULT_FORECAST_DAYS
-                ).awaitFirst()
-            }
-        },
+        fetcher = createDefaultFetcher(okHttpClient, client),
         nowProvider = { System.currentTimeMillis() },
         prefReader = {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -160,5 +149,36 @@ class EnsembleSpreadRepository internal constructor(
         private const val FETCH_TIMEOUT_MS = 20_000L
         private const val PREFS_NAME = "personal_spread_prefs"
         private const val KEY_SPREAD_ENABLED = "spread_enabled"
+
+        private fun createDefaultFetcher(
+            okHttpClient: OkHttpClient,
+            client: Retrofit.Builder,
+        ): suspend (Double, Double, String) -> OpenMeteoEnsembleResponse {
+            val boundedClient by lazy {
+                okHttpClient.newBuilder()
+                    .connectTimeout(8, TimeUnit.SECONDS)
+                    .readTimeout(12, TimeUnit.SECONDS)
+                    .callTimeout(18, TimeUnit.SECONDS)
+                    .build()
+            }
+            val api: OpenMeteoEnsembleApi by lazy {
+                client
+                    .baseUrl(OpenMeteoEnsembleService.OPEN_METEO_ENSEMBLE_BASE_URL)
+                    .client(boundedClient)
+                    .build()
+                    .create(OpenMeteoEnsembleApi::class.java)
+            }
+            return { lat, lon, modelId ->
+                withTimeout(FETCH_TIMEOUT_MS) {
+                    api.getEnsembleForecast(
+                        latitude = lat,
+                        longitude = lon,
+                        hourly = OpenMeteoEnsembleService.HOURLY_VARIABLES,
+                        models = modelId,
+                        forecastDays = OpenMeteoEnsembleService.DEFAULT_FORECAST_DAYS
+                    ).awaitFirst()
+                }
+            }
+        }
     }
 }

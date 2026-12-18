@@ -8,6 +8,7 @@ import breezyweather.domain.weather.wrappers.AirQualityWrapper
 import breezyweather.domain.weather.wrappers.WeatherWrapper
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.reactivex.rxjava3.core.Observable
+import io.reactivex.rxjava3.schedulers.Schedulers
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.breezyweather.common.source.HttpSource
@@ -88,7 +89,7 @@ class NasaGeosCfAqiService @Inject constructor(
                 fetchOpenMeteoCamsFallback(location.latitude, location.longitude)
             }
             WeatherWrapper(airQuality = airQuality)
-        }.onErrorResumeNext { error ->
+        }.subscribeOn(Schedulers.io()).onErrorResumeNext { error ->
             Observable.just(
                 WeatherWrapper(
                     failedFeatures = mapOf(SourceFeature.AIR_QUALITY to error)

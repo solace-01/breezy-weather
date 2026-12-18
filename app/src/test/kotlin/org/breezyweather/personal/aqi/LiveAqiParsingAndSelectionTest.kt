@@ -10,6 +10,8 @@ import io.mockk.mockk
 import okhttp3.OkHttpClient
 import org.breezyweather.common.utils.ISO8601Utils
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 import java.io.IOException
 
 class LiveAqiParsingAndSelectionTest {
@@ -62,8 +64,8 @@ class LiveAqiParsingAndSelectionTest {
         feed.provider shouldBe LiveAqiProvider.WAQI
         feed.stationName shouldBe "Calamba, Laguna, Philippines"
         feed.usEpaAqi shouldBe 58
-        // US EPA PM2.5 AQI 58 inverts to ~15.4 ug/m3
-        feed.pm25UgM3.shouldNotBeNull() shouldBe (15.4 plusOrMinus 0.5)
+        // US EPA 2024 PM2.5 AQI 58 inverts to ~12.86 ug/m3
+        feed.pm25UgM3.shouldNotBeNull() shouldBe (12.86 plusOrMinus 0.5)
         feed.distanceKm.shouldBeBetween(10.0, 14.0, 0.01)
 
         val bounds = LiveAqiProviderParsers.parseWaqiBounds(
@@ -392,5 +394,22 @@ class LiveAqiParsingAndSelectionTest {
         )
         expanded shouldHaveSize 2
         expanded[0].stationId shouldBe "dlsu-laguna"
+    }
+
+    @Test
+    fun `uses 2024 EPA 9_0 ug_m3 Good cutoff and writes LiveAqiCacheStore atomically`(@TempDir tempDir: File) {
+        AqiGeoAndScaleUtils.usEpaPm25AqiToUgM3(50.0).shouldNotBeNull() shouldBe (9.0 plusOrMinus 0.01)
+
+        val store = LiveAqiCacheStore(tempDir)
+        val snap = LiveAqiSnapshot(
+            locationKey = "14.11_121.14",
+            fetchedAtEpochMs = 1_797_000_000_000L,
+            usedRadiusKm = 50,
+            stations = emptyList(),
+            queriedProviders = listOf(LiveAqiProvider.AIRGRADIENT)
+        )
+        store.put("14.11_121.14", snap)
+        store.getStale("14.11_121.14")?.locationKey shouldBe "14.11_121.14"
+        tempDir.listFiles().orEmpty().none { it.name.endsWith(".tmp") } shouldBe true
     }
 }

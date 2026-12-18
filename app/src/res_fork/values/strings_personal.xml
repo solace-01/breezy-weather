@@ -138,7 +138,7 @@
 
     <!-- Missing-Metric Fallback -->
     <string name="personal_fallback_enable_title" translatable="false">Auto-fill missing metrics (UV, Pressure, Rain %)</string>
-    <string name="personal_fallback_enable_on" translatable="false">On · Automatically fills missing UV, Pressure, Rain %, Humidity, Cloud Cover, or Visibility from keyless Open-Meteo without overwriting primary model data</string>
+    <string name="personal_fallback_enable_on" translatable="false">On · Automatically fills missing Air temp, UV, Pressure, Rain %, Humidity, Cloud Cover, or Visibility from keyless Open-Meteo without overwriting primary model data</string>
     <string name="personal_fallback_enable_off" translatable="false">Off · Only display fields returned directly by the selected forecast model</string>
 
     <!-- Multi-Model Compare -->
@@ -163,6 +163,8 @@
     <string name="personal_compare_model_no_data" translatable="false">No data</string>
     <string name="personal_compare_amount_only_short" translatable="false">Amount only</string>
     <string name="personal_compare_atmo_amount_only" translatable="false">Atmo AI provides rainfall amount (mm/h) only</string>
+    <string name="personal_compare_heat_index_only_short" translatable="false">Heat index only</string>
+    <string name="personal_compare_panahon_heat_index_only" translatable="false">PANaHON direct feed provides Heat Index (feels-like) rather than 2m air temperature</string>
     <string name="personal_compare_summary_title" translatable="false">Comparison summary</string>
     <string name="personal_compare_col_model" translatable="false">Model</string>
     <string name="personal_compare_col_next_12h" translatable="false">Next 12h</string>
@@ -227,6 +229,7 @@
     <string name="personal_alerts_notif_body_future" translatable="false">%1$s (%2$s): %3$s expected (%4$s) around %5$s — within 12h</string>
     <string name="personal_alerts_notif_body_now" translatable="false">%1$s (%2$s): %3$s right now (%4$s)</string>
     <string name="personal_alerts_time_now" translatable="false">Now</string>
+    <string name="personal_alerts_time_now_until" translatable="false">Now – %1$s</string>
     <string name="personal_alerts_status_card_title" translatable="false">Live Alert Status</string>
     <string name="personal_alerts_perm_allowed" translatable="false">Notifications allowed</string>
     <string name="personal_alerts_perm_denied" translatable="false">Notifications blocked</string>

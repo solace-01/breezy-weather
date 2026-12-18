@@ -351,46 +351,10 @@ private fun ActualVsForecastCard(
                                 location = location
                             )
                         }
-
-                        if (configSource.getIqAirKeyOrDefault().isBlank()) {
-                            GetFreeIqAirKeyButton(onClick = { openExternalUrl(context, IQAIR_DASHBOARD_URL) })
-                            TextButtonRow(
-                                text = stringResource(R.string.personal_live_aqi_add_iqair_cta),
-                                onClick = onOpenSettings
-                            )
-                        }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun TextButtonRow(
-    text: String,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.Settings,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(16.dp)
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary
-        )
     }
 }
 

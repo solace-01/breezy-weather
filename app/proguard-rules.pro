@@ -73,15 +73,26 @@
 -keep class io.jsonwebtoken.impl.** { *; }
 
 # --- PERSONAL FORK HOOKUP ---
--keep class org.breezyweather.sources.personal.** { *; }
--keep interface org.breezyweather.sources.personal.** { *; }
--keep class org.breezyweather.personal.aqi.** { *; }
--keep class org.breezyweather.personal.ensemble.** { *; }
--keep class org.breezyweather.personal.fallback.** { *; }
--keep class org.breezyweather.personal.alerts.** { *; }
 -keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod
+-dontnote kotlinx.serialization.AnnotationsKt
+
 -keepclassmembers class * {
     @kotlinx.serialization.SerialName <fields>;
 }
--keep,includedescriptorclasses class **$$serializer { *; }
+-keep,includedescriptorclasses class org.breezyweather.personal.**$$serializer { *; }
+-keep,includedescriptorclasses class org.breezyweather.sources.personal.**$$serializer { *; }
+-keepclassmembers class org.breezyweather.personal.** {
+    *** Companion;
+}
+-keepclassmembers class org.breezyweather.sources.personal.** {
+    *** Companion;
+}
+-keepclasseswithmembers class org.breezyweather.personal.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keepclasseswithmembers class org.breezyweather.sources.personal.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep @kotlinx.serialization.Serializable class org.breezyweather.personal.** { *; }
+-keep @kotlinx.serialization.Serializable class org.breezyweather.sources.personal.** { *; }
 # --- END PERSONAL FORK HOOKUP ---

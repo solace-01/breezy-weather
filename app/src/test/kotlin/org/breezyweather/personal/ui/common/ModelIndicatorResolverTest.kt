@@ -173,4 +173,28 @@ class ModelIndicatorResolverTest {
         dualSpec.formatDefault() shouldBe
             "Forecast: PAGASA PANaHON (Atmo AI) • Nowcast: Open-Meteo 15m (Add free Google Demo Key for MetNet) • Rain %: Open-Meteo (Fallback)"
     }
+
+    @Test
+    fun `conditions screen shows air temp fallback badge while feels like keeps primary model`() {
+        val condSpec = ModelIndicatorResolver.resolve(
+            screen = DetailScreen.TAG_CONDITIONS,
+            forecastSourceId = "panahon_atmo",
+            minutelySourceId = null,
+            airQualitySourceId = null,
+            fallbackMetrics = setOf(FallbackMetric.AIR_TEMPERATURE),
+            resolveSourceName = resolver
+        ).shouldBeInstanceOf<ModelIndicatorSpec.FallbackModel>()
+        condSpec.formatDefault() shouldBe
+            "Model: Open-Meteo (Fallback — PAGASA PANaHON (Atmo AI) lacks Air temp)"
+
+        val feelsSpec = ModelIndicatorResolver.resolve(
+            screen = DetailScreen.TAG_FEELS_LIKE,
+            forecastSourceId = "panahon_atmo",
+            minutelySourceId = null,
+            airQualitySourceId = null,
+            fallbackMetrics = setOf(FallbackMetric.AIR_TEMPERATURE),
+            resolveSourceName = resolver
+        ).shouldBeInstanceOf<ModelIndicatorSpec.SingleModel>()
+        feelsSpec.formatDefault() shouldBe "Model: PAGASA PANaHON (Atmo AI)"
+    }
 }

@@ -223,10 +223,11 @@ class PanahonAtmoService @Inject constructor(
         ).subscribeOn(Schedulers.io()).map { response ->
             val converted = PanahonAtmoConverter.convert(
                 response = response,
-                timeZone = location.timeZone
+                timeZone = location.timeZone,
+                synthesizeAirTempFromHeatIndex = false
             )
             filterRequestedFeatures(converted, requestedFeatures)
-        }.subscribeOn(Schedulers.io()).onErrorResumeNext { error ->
+        }.onErrorResumeNext { error ->
             Observable.just(
                 WeatherWrapper(
                     failedFeatures = requestedFeatures.associateWith { error }
@@ -248,7 +249,8 @@ class PanahonAtmoService @Inject constructor(
             )
             val converted = PanahonAtmoConverter.convertDirectJson(
                 rawJson = rawJson,
-                timeZone = location.timeZone
+                timeZone = location.timeZone,
+                synthesizeAirTempFromHeatIndex = false
             )
             filterRequestedFeatures(converted, requestedFeatures)
         }.subscribeOn(Schedulers.io()).onErrorResumeNext { error ->
@@ -422,6 +424,15 @@ class PanahonAtmoService @Inject constructor(
 
     private class SessionRejectedException(message: String) : IOException(message)
 
+    fun getActiveModelId(): String = selectedModel.ifBlank { DEFAULT_MODEL }
+
+    fun getActiveModelDisplayName(): String {
+        return when (getActiveModelId()) {
+            MODEL_ECMWF -> "PAGASA PANaHON (ECMWF)"
+            else -> name
+        }
+    }
+
     // CONFIG
     private val config = SourceConfigStore(context, id)
 
@@ -512,7 +523,8 @@ class PanahonAtmoService @Inject constructor(
         private const val SESSION_TTL_MS = 45L * 60L * 1000L
         private const val FORECAST_CACHE_TTL_MS = 30_000L
         private const val DEFAULT_MODEL = "atmo"
-        private val VALID_MODELS = setOf("atmo", "ecmwf")
+        private const val MODEL_ECMWF = "ecmwf"
+        private val VALID_MODELS = setOf(DEFAULT_MODEL, MODEL_ECMWF)
         private val HTTPS_URL_REGEX = Regex("^https://[^\\s]+$")
 
         internal fun isPhilippinesLocation(location: Location): Boolean {

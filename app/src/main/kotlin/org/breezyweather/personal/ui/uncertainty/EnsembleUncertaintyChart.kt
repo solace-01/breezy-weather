@@ -93,6 +93,7 @@ import org.breezyweather.personal.ui.common.rememberCachedCartesianValueFormatte
 import org.breezyweather.personal.ui.common.rememberChartScrubHolder
 import org.breezyweather.personal.ui.common.rememberIndexedMarkerListener
 import org.breezyweather.personal.ui.common.snapTimestampToIndex
+import org.breezyweather.sources.personal.panahon.PanahonAtmoService
 import org.breezyweather.ui.common.charts.compose.TimeHorizontalAxisItemPlacer
 import org.breezyweather.ui.theme.ThemeManager
 import org.breezyweather.unit.formatting.UnitWidth
@@ -151,7 +152,9 @@ fun EnsembleSpreadChartHost(
     val (isNativeEnsemble, activeModelName) = remember(location.forecastSource, entryPoint) {
         val activeSource = entryPoint.sourceManager().getWeatherSource(location.forecastSource)
         val native = activeSource is EnsembleSpreadSource || location.forecastSource == ENSEMBLE_SOURCE_ID
-        val name = activeSource?.name ?: location.forecastSource
+        val name = (activeSource as? PanahonAtmoService)?.getActiveModelDisplayName()
+            ?: activeSource?.name
+            ?: location.forecastSource
         native to name
     }
 

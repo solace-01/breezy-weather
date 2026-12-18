@@ -7,6 +7,8 @@ import breezyweather.domain.source.SourceFeature
 import breezyweather.domain.weather.wrappers.WeatherWrapper
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.reactivex.rxjava3.core.Observable
+import io.reactivex.rxjava3.schedulers.Schedulers
+import okhttp3.OkHttpClient
 import org.breezyweather.R
 import org.breezyweather.common.preference.ListPreference
 import org.breezyweather.common.preference.Preference
@@ -18,6 +20,7 @@ import org.breezyweather.personal.ensemble.EnsembleCacheStore
 import org.breezyweather.personal.ensemble.EnsembleSpreadSource
 import retrofit2.Retrofit
 import java.util.TimeZone
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Named
 
@@ -27,9 +30,16 @@ import javax.inject.Named
  */
 class OpenMeteoEnsembleService @Inject constructor(
     @ApplicationContext context: Context,
+    okHttpClient: OkHttpClient,
     @Named("JsonClient") client: Retrofit.Builder,
     private val ensembleCacheStore: EnsembleCacheStore,
 ) : HttpSource(), WeatherSource, ConfigurableSource, EnsembleSpreadSource {
+
+    constructor(
+        context: Context,
+        client: Retrofit.Builder,
+        ensembleCacheStore: EnsembleCacheStore,
+    ) : this(context, OkHttpClient(), client, ensembleCacheStore)
 
     override val id = "openmeteo_ensemble_personal"
     override val name = "Open-Meteo Ensemble"
@@ -57,9 +67,18 @@ class OpenMeteoEnsembleService @Inject constructor(
         )
     )
 
+    private val boundedClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(18, TimeUnit.SECONDS)
+            .build()
+    }
+
     private val api: OpenMeteoEnsembleApi by lazy {
         client
             .baseUrl(OPEN_METEO_ENSEMBLE_BASE_URL)
+            .client(boundedClient)
             .build()
             .create(OpenMeteoEnsembleApi::class.java)
     }
@@ -79,7 +98,7 @@ class OpenMeteoEnsembleService @Inject constructor(
             hourly = HOURLY_VARIABLES,
             models = activeModel,
             forecastDays = DEFAULT_FORECAST_DAYS
-        ).map { response ->
+        ).subscribeOn(Schedulers.io()).map { response ->
             val converted = OpenMeteoEnsembleConverter.convert(
                 response = response,
                 locationKey = locationKey,

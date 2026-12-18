@@ -30,6 +30,7 @@ import org.breezyweather.unit.speed.Speed.Companion.metersPerSecond
 import org.breezyweather.unit.temperature.Temperature.Companion.celsius
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import java.io.IOException
 import java.util.Date
 import java.util.TimeZone
 
@@ -253,5 +254,132 @@ class WeatherFallbackEnricherTest {
         fetchCount shouldBe 0
         result shouldBe incomplete
         store.getFallbackMetrics(testLocation.formattedId, "panahon_atmo") shouldBe emptySet()
+    }
+
+    @Test
+    fun `fills missing air temperature from Open-Meteo while preserving PANaHON heat index as feelsLike`() = runBlocking {
+        // 2026-12-17T06:00:00Z = 14:00 Asia/Manila
+        val hourSec = 1_797_487_200L
+        val hourDate = Date(hourSec * 1000L)
+        val dayDate = Date(hourSec * 1000L - 14L * 3_600_000L)
+
+        val panahonDirect = WeatherWrapper(
+            dailyForecast = listOf(
+                DailyWrapper(
+                    date = dayDate,
+                    day = HalfDayWrapper(
+                        weatherCode = WeatherCode.PARTLY_CLOUDY,
+                        temperature = TemperatureWrapper(temperature = null, feelsLike = 38.4.celsius)
+                    ),
+                    night = HalfDayWrapper(
+                        weatherCode = WeatherCode.CLEAR,
+                        temperature = TemperatureWrapper(temperature = null, feelsLike = 27.5.celsius)
+                    )
+                )
+            ),
+            hourlyForecast = listOf(
+                HourlyWrapper(
+                    date = hourDate,
+                    weatherCode = WeatherCode.PARTLY_CLOUDY,
+                    temperature = TemperatureWrapper(temperature = null, feelsLike = 38.4.celsius)
+                )
+            ),
+            current = CurrentWrapper(
+                weatherCode = WeatherCode.PARTLY_CLOUDY,
+                temperature = TemperatureWrapper(temperature = null, feelsLike = 38.4.celsius)
+            )
+        )
+
+        val openMeteoPayload = """
+            {
+              "hourly": {
+                "time": [$hourSec],
+                "temperature_2m": [31.2],
+                "uv_index": [7.5],
+                "pressure_msl": [1011.0],
+                "precipitation_probability": [20.0],
+                "relative_humidity_2m": [72.0],
+                "dew_point_2m": [25.0],
+                "cloud_cover": [45.0],
+                "visibility": [18000.0]
+              },
+              "daily": {
+                "time": [$hourSec],
+                "temperature_2m_max": [32.0],
+                "temperature_2m_min": [24.0],
+                "uv_index_max": [8.0],
+                "precipitation_probability_max": [25.0]
+              },
+              "current": {
+                "time": $hourSec,
+                "temperature_2m": 31.2,
+                "uv_index": 7.5,
+                "pressure_msl": 1011.0,
+                "relative_humidity_2m": 72.0,
+                "dew_point_2m": 25.0,
+                "cloud_cover": 45.0,
+                "visibility": 18000.0
+              }
+            }
+        """.trimIndent()
+
+        val capturedUrls = mutableListOf<String>()
+        val enricher = WeatherFallbackEnricher(store) { url ->
+            capturedUrls += url
+            openMeteoPayload
+        }
+
+        val enriched = enricher.enrichIfNeeded(testLocation, panahonDirect)
+        capturedUrls.single().contains("temperature_2m") shouldBe true
+
+        val h = enriched.hourlyForecast!!.single()
+        h.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (31.2 plusOrMinus 0.01)
+        h.temperature?.feelsLike?.inCelsius.shouldNotBeNull() shouldBe (38.4 plusOrMinus 0.01)
+
+        val c = enriched.current.shouldNotBeNull()
+        c.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (31.2 plusOrMinus 0.01)
+        c.temperature?.feelsLike?.inCelsius.shouldNotBeNull() shouldBe (38.4 plusOrMinus 0.01)
+
+        val d = enriched.dailyForecast!!.single()
+        d.day?.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (31.2 plusOrMinus 0.01)
+        d.day?.temperature?.feelsLike?.inCelsius.shouldNotBeNull() shouldBe (38.4 plusOrMinus 0.01)
+        d.night?.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (24.0 plusOrMinus 0.01)
+        d.night?.temperature?.feelsLike?.inCelsius.shouldNotBeNull() shouldBe (27.5 plusOrMinus 0.01)
+
+        store.getFallbackMetrics(testLocation.formattedId, "panahon_atmo")
+            .contains(FallbackMetric.AIR_TEMPERATURE) shouldBe true
+    }
+
+    @Test
+    fun `falls back to feelsLike air temperature safely when fallback is disabled or offline`() = runBlocking {
+        val panahonDirect = WeatherWrapper(
+            hourlyForecast = listOf(
+                HourlyWrapper(
+                    date = Date(1_797_487_200_000L),
+                    temperature = TemperatureWrapper(temperature = null, feelsLike = 37.8.celsius)
+                )
+            ),
+            current = CurrentWrapper(
+                temperature = TemperatureWrapper(temperature = null, feelsLike = 37.8.celsius)
+            )
+        )
+
+        // Case 1: Fallback disabled
+        store.isEnabled = false
+        val disabledEnricher = WeatherFallbackEnricher(store) { "{}" }
+        val disabledResult = disabledEnricher.enrichIfNeeded(testLocation, panahonDirect)
+        disabledResult.hourlyForecast!!.single().temperature?.temperature?.inCelsius
+            .shouldNotBeNull() shouldBe (37.8 plusOrMinus 0.01)
+        disabledResult.current?.temperature?.temperature?.inCelsius
+            .shouldNotBeNull() shouldBe (37.8 plusOrMinus 0.01)
+
+        // Case 2: Fallback enabled but network fails
+        store.isEnabled = true
+        val offlineEnricher = WeatherFallbackEnricher(store) { throw IOException("Offline") }
+        val offlineResult = offlineEnricher.enrichIfNeeded(testLocation, panahonDirect)
+        offlineResult.hourlyForecast!!.single().temperature?.temperature?.inCelsius
+            .shouldNotBeNull() shouldBe (37.8 plusOrMinus 0.01)
+        offlineResult.current?.temperature?.temperature?.inCelsius
+            .shouldNotBeNull() shouldBe (37.8 plusOrMinus 0.01)
     }
 }

@@ -26,6 +26,7 @@ import org.breezyweather.unit.pollutant.PollutantConcentration.Companion.milligr
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import java.io.IOException
 import java.util.Date
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -110,6 +111,32 @@ class LiveAqiViewModelAndSeriesTest {
         advanceUntilIdle()
         coVerify(exactly = 1) { repository.getLiveAqi(14.11, 121.14, true) }
         vm.states.value["loc_1"].shouldNotBeNull().loadedProviderBadges.shouldContainExactly("OpenAQ")
+    }
+
+    @Test
+    fun `failed initial load clears reservation so subsequent ensureLoaded retries`() = runTest(testDispatcher) {
+        val repository = mockk<LiveAqiRepository>()
+        coEvery { repository.getLiveAqi(14.11, 121.14, false) } throws IOException("Timeout") andThen sampleSnapshot(
+            "14.11_121.14",
+            LiveAqiProvider.AIRGRADIENT
+        )
+
+        val vm = LiveAqiViewModel(repository, testDispatcher)
+        vm.ensureLoaded("loc_retry", 14.11, 121.14)
+        advanceUntilIdle()
+
+        val failed = vm.states.value["loc_retry"].shouldNotBeNull()
+        failed.isLoading shouldBe false
+        failed.hasError shouldBe true
+
+        vm.ensureLoaded("loc_retry", 14.11, 121.14)
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { repository.getLiveAqi(14.11, 121.14, false) }
+        val recovered = vm.states.value["loc_retry"].shouldNotBeNull()
+        recovered.isLoading shouldBe false
+        recovered.hasError shouldBe false
+        recovered.loadedProviderBadges.shouldContainExactly("AirGradient")
     }
 
     @Test

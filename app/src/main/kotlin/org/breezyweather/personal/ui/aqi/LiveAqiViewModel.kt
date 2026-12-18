@@ -9,6 +9,7 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.breezyweather.personal.aqi.LiveAqiRepository
 import org.breezyweather.personal.aqi.LiveAqiSnapshot
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 @Immutable
@@ -48,15 +50,15 @@ class LiveAqiViewModel internal constructor(
     private val _states = MutableStateFlow<Map<String, LiveAqiLocationState>>(emptyMap())
     val states: StateFlow<Map<String, LiveAqiLocationState>> = _states.asStateFlow()
 
-    private val loadedOrActiveKeys = mutableSetOf<String>()
-    private val activeJobs = mutableMapOf<String, Job>()
+    private val loadedOrActiveKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val activeJobs = ConcurrentHashMap<String, Job>()
 
     fun ensureLoaded(
         formattedId: String,
         latitude: Double,
         longitude: Double,
     ) {
-        if (formattedId in loadedOrActiveKeys) return
+        if (!loadedOrActiveKeys.add(formattedId)) return
         launchFetch(
             formattedId = formattedId,
             latitude = latitude,
@@ -70,6 +72,7 @@ class LiveAqiViewModel internal constructor(
         latitude: Double,
         longitude: Double,
     ) {
+        loadedOrActiveKeys.add(formattedId)
         activeJobs.remove(formattedId)?.cancel()
         launchFetch(
             formattedId = formattedId,
@@ -108,7 +111,8 @@ class LiveAqiViewModel internal constructor(
                 )
         }
 
-        val job = viewModelScope.launch(ioDispatcher) {
+        lateinit var job: Job
+        job = viewModelScope.launch(ioDispatcher, start = CoroutineStart.LAZY) {
             try {
                 val snapshot = repository.getLiveAqi(
                     latitude = latitude,
@@ -132,6 +136,9 @@ class LiveAqiViewModel internal constructor(
                         )
                 }
             } catch (e: CancellationException) {
+                if (activeJobs[formattedId] === job && _states.value[formattedId]?.snapshot == null) {
+                    loadedOrActiveKeys.remove(formattedId)
+                }
                 throw e
             } catch (_: Throwable) {
                 var hasExistingSnapshot = false
@@ -145,11 +152,14 @@ class LiveAqiViewModel internal constructor(
                             )
                         )
                 }
-                if (!hasExistingSnapshot) {
+                if (!hasExistingSnapshot && activeJobs[formattedId] === job) {
                     loadedOrActiveKeys.remove(formattedId)
                 }
+            } finally {
+                activeJobs.remove(formattedId, job)
             }
         }
         activeJobs[formattedId] = job
+        job.start()
     }
 }

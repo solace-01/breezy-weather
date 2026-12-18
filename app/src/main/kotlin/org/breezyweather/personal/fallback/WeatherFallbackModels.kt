@@ -8,6 +8,7 @@ import kotlinx.serialization.Serializable
  * (`null`) in the primary forecast model.
  */
 enum class FallbackMetric(val shortLabel: String) {
+    AIR_TEMPERATURE("Air temp"),
     UV_INDEX("UV"),
     PRESSURE("Pressure"),
     PRECIPITATION_PROBABILITY("Rain %"),
@@ -27,6 +28,7 @@ data class OpenMeteoFallbackResponse(
 @Serializable
 data class OpenMeteoFallbackHourly(
     val time: List<Long>? = null,
+    @SerialName("temperature_2m") val temperature2m: List<Double?>? = null,
     @SerialName("uv_index") val uvIndex: List<Double?>? = null,
     @SerialName("pressure_msl") val pressureMsl: List<Double?>? = null,
     @SerialName("precipitation_probability") val precipitationProbability: List<Double?>? = null,
@@ -39,6 +41,8 @@ data class OpenMeteoFallbackHourly(
 @Serializable
 data class OpenMeteoFallbackDaily(
     val time: List<Long>? = null,
+    @SerialName("temperature_2m_max") val temperature2mMax: List<Double?>? = null,
+    @SerialName("temperature_2m_min") val temperature2mMin: List<Double?>? = null,
     @SerialName("uv_index_max") val uvIndexMax: List<Double?>? = null,
     @SerialName("precipitation_probability_max") val precipitationProbabilityMax: List<Double?>? = null,
 )
@@ -46,6 +50,7 @@ data class OpenMeteoFallbackDaily(
 @Serializable
 data class OpenMeteoFallbackCurrent(
     val time: Long? = null,
+    @SerialName("temperature_2m") val temperature2m: Double? = null,
     @SerialName("uv_index") val uvIndex: Double? = null,
     @SerialName("pressure_msl") val pressureMsl: Double? = null,
     @SerialName("relative_humidity_2m") val relativeHumidity2m: Double? = null,

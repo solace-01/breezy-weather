@@ -34,6 +34,7 @@ import org.breezyweather.personal.fallback.WeatherFallbackStore
 import org.breezyweather.sources.SourceManager
 import org.breezyweather.sources.personal.googleweather.GoogleMetNetService
 import org.breezyweather.sources.personal.googleweather.GoogleWeatherSharedConfig
+import org.breezyweather.sources.personal.panahon.PanahonAtmoService
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
@@ -110,6 +111,7 @@ object ModelIndicatorResolver {
         }
 
         val fallbackMetricForScreen = when (screen) {
+            DetailScreen.TAG_CONDITIONS -> FallbackMetric.AIR_TEMPERATURE
             DetailScreen.TAG_UV_INDEX -> FallbackMetric.UV_INDEX
             DetailScreen.TAG_PRESSURE -> FallbackMetric.PRESSURE
             DetailScreen.TAG_HUMIDITY -> FallbackMetric.HUMIDITY
@@ -198,6 +200,8 @@ fun ModelIndicatorChip(
     )
     val metNetKeylessFallback = googleSharedConfig.getApiKeyOrDefault().isBlank()
     val keylessMetNetLabel = stringResource(R.string.personal_metnet_keyless_nowcast_label)
+    val panahonActiveName = (sourceManager.getSource("panahon_atmo") as? PanahonAtmoService)
+        ?.getActiveModelDisplayName()
 
     val spec = remember(
         screen,
@@ -208,6 +212,7 @@ fun ModelIndicatorChip(
         fallbackMetrics,
         metNetKeylessFallback,
         keylessMetNetLabel,
+        panahonActiveName,
         sourceManager
     ) {
         ModelIndicatorResolver.resolve(
@@ -219,7 +224,12 @@ fun ModelIndicatorChip(
             fallbackMetrics = fallbackMetrics,
             metNetKeylessFallback = metNetKeylessFallback,
             keylessMetNetLabel = keylessMetNetLabel,
-            resolveSourceName = { sourceId -> sourceManager.getSource(sourceId)?.name }
+            resolveSourceName = { sourceId ->
+                when (val src = sourceManager.getSource(sourceId)) {
+                    is PanahonAtmoService -> src.getActiveModelDisplayName()
+                    else -> src?.name
+                }
+            }
         )
     }
 

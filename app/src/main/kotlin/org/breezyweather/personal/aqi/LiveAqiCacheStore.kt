@@ -4,6 +4,10 @@ import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -56,7 +60,36 @@ class LiveAqiCacheStore internal constructor(
             if (!cacheDir.exists()) {
                 cacheDir.mkdirs()
             }
-            fileForKey(key).writeText(json.encodeToString(LiveAqiSnapshot.serializer(), snapshot))
+            val targetFile = fileForKey(key)
+            val tmpFile = File(cacheDir, "${targetFile.name}.${Thread.currentThread().id}.tmp")
+            val encoded = json.encodeToString(LiveAqiSnapshot.serializer(), snapshot)
+            try {
+                tmpFile.writeText(encoded)
+                try {
+                    Files.move(
+                        tmpFile.toPath(),
+                        targetFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE
+                    )
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(
+                        tmpFile.toPath(),
+                        targetFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING
+                    )
+                } catch (_: IOException) {
+                    Files.move(
+                        tmpFile.toPath(),
+                        targetFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING
+                    )
+                }
+            } finally {
+                if (tmpFile.exists()) {
+                    tmpFile.delete()
+                }
+            }
         }
     }
 

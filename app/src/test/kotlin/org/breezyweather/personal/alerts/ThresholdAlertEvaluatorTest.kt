@@ -1,5 +1,10 @@
 package org.breezyweather.personal.alerts
 
+import android.content.Context
+import android.content.SharedPreferences
+import breezyweather.data.location.LocationRepository
+import breezyweather.data.weather.WeatherRepository
+import breezyweather.domain.location.model.Location
 import breezyweather.domain.weather.model.AirQuality
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
@@ -8,8 +13,14 @@ import io.kotest.matchers.ints.shouldBeGreaterThanOrEqual
 import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
+import org.breezyweather.common.source.Source
 import org.breezyweather.personal.aqi.LiveAqiProvider
+import org.breezyweather.personal.aqi.LiveAqiRepository
 import org.breezyweather.personal.aqi.LiveAqiStationReading
+import org.breezyweather.sources.SourceManager
 import org.breezyweather.unit.pollutant.PollutantConcentration.Companion.microgramsPerCubicMeter
 import org.breezyweather.unit.pollutant.PollutantConcentration.Companion.milligramsPerCubicMeter
 import org.junit.jupiter.api.Test
@@ -459,6 +470,9 @@ class ThresholdAlertEvaluatorTest {
 
     @Test
     fun `UsAqiCalculator computes expected US EPA AQI values and live station fallback`() {
+        // 2024 US EPA PM2.5 Good ceiling is 9.0 µg/m³ (AQI 50), 9.1 µg/m³ enters Moderate (AQI 51)
+        UsAqiCalculator.computeUsAqi(pm25UgM3 = 9.0) shouldBe 50
+        UsAqiCalculator.computeUsAqi(pm25UgM3 = 9.1) shouldBe 51
         // PM2.5 = 35.4 µg/m³ is the exact upper boundary of Moderate (100)
         UsAqiCalculator.computeUsAqi(pm25UgM3 = 35.4) shouldBe 100
         // PM2.5 = 55.4 µg/m³ is the upper boundary of USG (150)
@@ -568,4 +582,88 @@ class ThresholdAlertEvaluatorTest {
         ThresholdAlertEvaluator.formatExpandedBody(rain, "3:00 PM – 5:00 PM") shouldBe
             "Peak: 12.4 mm/h · 85% (3:00 PM – 5:00 PM)\nSource: PAGASA PANaHON (Atmo AI)\nThreshold: ≥ 5.0 mm/h within 12h"
     }
+
+    @Test
+    fun `shouldShowOngoingEndTime shows end time for ongoing multi-hour events only`() {
+        val t0 = manilaEpoch(hour = 13, minute = 0)
+        val ongoingRain = ThresholdAlertTrigger(
+            locationId = "loc1",
+            locationName = "Sto. Tomas",
+            metricType = ThresholdMetricType.RAIN,
+            modelName = "Atmo AI",
+            peakValue = 8.0,
+            peakTimestampEpochMs = t0,
+            isCurrent = true,
+            windowStartEpochMs = t0,
+            windowEndEpochMs = t0 + 3L * hourMs
+        )
+        ThresholdAlertEvaluator.shouldShowOngoingEndTime(ongoingRain) shouldBe true
+
+        val liveAqiSinglePoint = ThresholdAlertTrigger(
+            locationId = "loc1",
+            locationName = "Sto. Tomas",
+            metricType = ThresholdMetricType.AQI,
+            modelName = "Live: Calamba",
+            peakValue = 120.0,
+            peakTimestampEpochMs = t0 + 60_000L,
+            isCurrent = true,
+            isLiveAqiStation = true,
+            windowStartEpochMs = t0 + 60_000L,
+            windowEndEpochMs = t0 + 60_000L + hourMs
+        )
+        ThresholdAlertEvaluator.shouldShowOngoingEndTime(liveAqiSinglePoint) shouldBe false
+
+        ThresholdAlertEvaluator.shouldShowOngoingEndTime(ongoingRain.copy(isCurrent = false)) shouldBe false
+    }
+
+    @Test
+    fun `ThresholdAlertRunner ignores empty alerts without clobbering status and falls back on blank airQualitySource`() =
+        runBlocking {
+            val prefsMap = mutableMapOf<String, String?>()
+            val editor = mockk<SharedPreferences.Editor>(relaxed = true) {
+                every { putString(any(), any()) } answers {
+                    prefsMap[firstArg()] = secondArg()
+                    this@mockk
+                }
+                every { putLong(any(), any()) } answers { this@mockk }
+            }
+            val prefs = mockk<SharedPreferences>(relaxed = true) {
+                every { getString(any(), any()) } answers { prefsMap[firstArg()] ?: secondArg() }
+                every { getLong(any(), any()) } returns 0L
+                every { edit() } returns editor
+            }
+            val store = ThresholdAlertStore(prefs)
+            store.saveLastCheckStatus(1_000L, "Previous clear status")
+
+            val ctx = mockk<Context>(relaxed = true)
+            val panahonSource = mockk<Source> {
+                every { name } returns "PAGASA PANaHON (Atmo AI)"
+            }
+            val sourceManager = mockk<SourceManager> {
+                every { getSource("panahon_atmo") } returns panahonSource
+            }
+            val runner = ThresholdAlertRunner(
+                context = ctx,
+                store = store,
+                sourceManager = sourceManager,
+                liveAqiRepository = mockk<LiveAqiRepository>(relaxed = true),
+                locationRepository = mockk<LocationRepository>(relaxed = true),
+                weatherRepository = mockk<WeatherRepository>(relaxed = true)
+            )
+
+            val locBlankAqi = Location(
+                city = "Sto. Tomas",
+                latitude = 14.11,
+                longitude = 121.14,
+                forecastSource = "panahon_atmo",
+                airQualitySource = ""
+            )
+
+            // No location has alerts enabled -> should return early without clobbering status
+            runner.evaluateAndNotify(listOf(locBlankAqi), nowEpochMs = 2_000L)
+            store.getLastCheckStatus().lastSummary shouldBe "Previous clear status"
+
+            // Blank airQualitySource falls back cleanly to forecastSource display name
+            runner.resolveAqiSourceDisplayName(locBlankAqi) shouldBe "PAGASA PANaHON (Atmo AI)"
+        }
 }

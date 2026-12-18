@@ -296,7 +296,7 @@ fun ThresholdAlertsSettingsScreen(
                 val loc = activeLocation
                 val locationName = loc.getPlace(context)
                 val forecastModelName = runner.resolveSourceDisplayName(loc.forecastSource)
-                val aqiModelName = runner.resolveSourceDisplayName(loc.airQualitySource ?: loc.forecastSource)
+                val aqiModelName = runner.resolveAqiSourceDisplayName(loc)
 
                 if (allLocations.size > 1) {
                     item(key = "personal_alerts_location_chips") {

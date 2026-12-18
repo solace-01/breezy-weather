@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -797,17 +798,16 @@ private fun ComparisonChartCard(
                 )
 
                 val lineStroke = remember { LineCartesianLayer.LineStroke.Continuous(3.dp) }
-                val paletteLines = palette.map { seriesColor ->
-                    LineCartesianLayer.rememberLine(
-                        fill = remember(seriesColor) { LineCartesianLayer.LineFill.single(Fill(seriesColor)) },
-                        areaFill = null,
-                        stroke = lineStroke,
-                        interpolator = LineCartesianLayer.Interpolator.Sharp
-                    )
-                }
-                val activeLines = remember(drawableSeries, paletteLines) {
-                    drawableSeries.map { seriesData ->
-                        paletteLines[seriesData.colorIndex % paletteLines.size]
+                val activeLines = drawableSeries.map { seriesData ->
+                    val colorIdx = seriesData.colorIndex % palette.size
+                    key(seriesData.compareId, colorIdx) {
+                        val seriesColor = palette[colorIdx]
+                        LineCartesianLayer.rememberLine(
+                            fill = remember(seriesColor) { LineCartesianLayer.LineFill.single(Fill(seriesColor)) },
+                            areaFill = null,
+                            stroke = lineStroke,
+                            interpolator = LineCartesianLayer.Interpolator.Sharp
+                        )
                     }
                 }
                 val lineProvider = remember(activeLines) {
@@ -869,6 +869,10 @@ private fun ComparisonChartCard(
                 val hasAtmoAmountOnlyNote = isPrecipProb && snapshot.alignedSeries.any {
                     it.compareId == "panahon_atmo" && it.hourlyValues.isEmpty()
                 }
+                val isTempMetric = metric == CompareMetric.TEMPERATURE
+                val hasPanahonHeatIndexOnlyNote = isTempMetric && snapshot.alignedSeries.any {
+                    it.compareId == "panahon_atmo" && it.hourlyValues.isEmpty()
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -879,6 +883,7 @@ private fun ComparisonChartCard(
                         val color = palette[seriesData.colorIndex % palette.size]
                         val hasData = seriesData.hourlyValues.isNotEmpty()
                         val isAtmoProbEmpty = isPrecipProb && seriesData.compareId == "panahon_atmo" && !hasData
+                        val isPanahonTempEmpty = isTempMetric && seriesData.compareId == "panahon_atmo" && !hasData
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
@@ -892,6 +897,7 @@ private fun ComparisonChartCard(
                                 text = when {
                                     hasData -> seriesData.displayName
                                     isAtmoProbEmpty -> "${seriesData.displayName} (${stringResource(R.string.personal_compare_amount_only_short)})"
+                                    isPanahonTempEmpty -> "${seriesData.displayName} (${stringResource(R.string.personal_compare_heat_index_only_short)})"
                                     else -> "${seriesData.displayName} (${stringResource(R.string.personal_compare_model_no_data)})"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
@@ -908,6 +914,14 @@ private fun ComparisonChartCard(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = stringResource(R.string.personal_compare_atmo_amount_only),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (hasPanahonHeatIndexOnlyNote) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.personal_compare_panahon_heat_index_only),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

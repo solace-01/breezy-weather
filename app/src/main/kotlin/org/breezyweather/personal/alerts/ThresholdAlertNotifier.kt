@@ -170,7 +170,19 @@ object ThresholdAlertNotifier {
         trigger: ThresholdAlertTrigger,
         peakTimeText: String,
     ): String {
-        if (trigger.isCurrent) return context.getString(R.string.personal_alerts_time_now)
+        if (trigger.isCurrent) {
+            if (ThresholdAlertEvaluator.shouldShowOngoingEndTime(trigger)) {
+                val endText = Date(trigger.windowEndEpochMs).getFormattedTime(
+                    location = location,
+                    context = context,
+                    twelveHour = context.is12Hour
+                )
+                if (endText.isNotBlank() && endText != peakTimeText) {
+                    return context.getString(R.string.personal_alerts_time_now_until, endText)
+                }
+            }
+            return context.getString(R.string.personal_alerts_time_now)
+        }
         return if (trigger.windowEndEpochMs > trigger.windowStartEpochMs) {
             val startText = Date(trigger.windowStartEpochMs).getFormattedTime(
                 location = location,

@@ -12,6 +12,7 @@ import breezyweather.domain.weather.wrappers.CurrentWrapper
 import breezyweather.domain.weather.wrappers.DailyWrapper
 import breezyweather.domain.weather.wrappers.HalfDayWrapper
 import breezyweather.domain.weather.wrappers.HourlyWrapper
+import breezyweather.domain.weather.wrappers.TemperatureWrapper
 import breezyweather.domain.weather.wrappers.WeatherWrapper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -52,26 +53,7 @@ class WeatherFallbackEnricher internal constructor(
         store: WeatherFallbackStore,
     ) : this(
         store = store,
-        fetcher = { url ->
-            val boundedClient = okHttpClient.newBuilder()
-                .connectTimeout(8, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.SECONDS)
-                .callTimeout(12, TimeUnit.SECONDS)
-                .build()
-            withContext(Dispatchers.IO) {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("Accept", "application/json")
-                    .get()
-                    .build()
-                boundedClient.newCall(req).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        throw IOException("Open-Meteo fallback HTTP ${response.code}")
-                    }
-                    response.body.string()
-                }
-            }
-        }
+        fetcher = createDefaultFetcher(okHttpClient)
     )
 
     suspend fun enrichIfNeeded(
@@ -81,7 +63,7 @@ class WeatherFallbackEnricher internal constructor(
     ): WeatherWrapper {
         if (!store.isEnabled) {
             store.clearFallback(location.formattedId)
-            return wrapper
+            return ensureAirTemperatureFallbackFromFeelsLike(wrapper)
         }
 
         val missing = detectMissingMetrics(wrapper)
@@ -107,7 +89,7 @@ class WeatherFallbackEnricher internal constructor(
             if (freshForecastFetched) {
                 store.clearFallback(location.formattedId)
             }
-            return wrapper
+            return ensureAirTemperatureFallbackFromFeelsLike(wrapper)
         }
 
         val (merged, actuallyFilled) = mergeFallback(
@@ -121,7 +103,7 @@ class WeatherFallbackEnricher internal constructor(
         } else if (freshForecastFetched) {
             store.clearFallback(location.formattedId)
         }
-        return merged
+        return ensureAirTemperatureFallbackFromFeelsLike(merged)
     }
 
     companion object {
@@ -129,6 +111,87 @@ class WeatherFallbackEnricher internal constructor(
             ignoreUnknownKeys = true
             explicitNulls = false
             isLenient = true
+        }
+
+        private fun createDefaultFetcher(okHttpClient: OkHttpClient): suspend (String) -> String {
+            val boundedClient by lazy {
+                okHttpClient.newBuilder()
+                    .connectTimeout(8, TimeUnit.SECONDS)
+                    .readTimeout(10, TimeUnit.SECONDS)
+                    .callTimeout(12, TimeUnit.SECONDS)
+                    .build()
+            }
+            return { url ->
+                withContext(Dispatchers.IO) {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("Accept", "application/json")
+                        .get()
+                        .build()
+                    boundedClient.newCall(req).execute().use { response ->
+                        if (!response.isSuccessful) {
+                            throw IOException("Open-Meteo fallback HTTP ${response.code}")
+                        }
+                        response.body.string()
+                    }
+                }
+            }
+        }
+
+        fun ensureAirTemperatureFallbackFromFeelsLike(wrapper: WeatherWrapper): WeatherWrapper {
+            var changed = false
+
+            val fixedHourly = wrapper.hourlyForecast?.map { h ->
+                val t = h.temperature
+                if (t != null && t.temperature == null && t.feelsLike != null) {
+                    changed = true
+                    h.copy(temperature = t.copy(temperature = t.feelsLike))
+                } else {
+                    h
+                }
+            }
+
+            val fixedCurrent = wrapper.current?.let { cur ->
+                val t = cur.temperature
+                if (t != null && t.temperature == null && t.feelsLike != null) {
+                    changed = true
+                    cur.copy(temperature = t.copy(temperature = t.feelsLike))
+                } else {
+                    cur
+                }
+            }
+
+            val fixedDaily = wrapper.dailyForecast?.map { d ->
+                val dayTemp = d.day?.temperature
+                val fixedDay = if (dayTemp != null && dayTemp.temperature == null && dayTemp.feelsLike != null) {
+                    changed = true
+                    d.day?.copy(temperature = dayTemp.copy(temperature = dayTemp.feelsLike))
+                } else {
+                    d.day
+                }
+                val nightTemp = d.night?.temperature
+                val fixedNight = if (nightTemp != null && nightTemp.temperature == null && nightTemp.feelsLike != null) {
+                    changed = true
+                    d.night?.copy(temperature = nightTemp.copy(temperature = nightTemp.feelsLike))
+                } else {
+                    d.night
+                }
+                if (fixedDay !== d.day || fixedNight !== d.night) {
+                    d.copy(day = fixedDay, night = fixedNight)
+                } else {
+                    d
+                }
+            }
+
+            return if (changed) {
+                wrapper.copy(
+                    dailyForecast = fixedDaily,
+                    hourlyForecast = fixedHourly,
+                    current = fixedCurrent
+                )
+            } else {
+                wrapper
+            }
         }
 
         fun detectMissingMetrics(wrapper: WeatherWrapper): Set<FallbackMetric> {
@@ -140,6 +203,15 @@ class WeatherFallbackEnricher internal constructor(
             }
 
             return buildSet {
+                if (hourly.none { it.temperature?.temperature != null } &&
+                    daily.none {
+                        it.day?.temperature?.temperature != null ||
+                            it.night?.temperature?.temperature != null
+                    } &&
+                    current?.temperature?.temperature == null
+                ) {
+                    add(FallbackMetric.AIR_TEMPERATURE)
+                }
                 if (hourly.none { it.uV?.index != null } &&
                     daily.none { it.uV?.index != null } &&
                     current?.uV?.index == null
@@ -197,6 +269,12 @@ class WeatherFallbackEnricher internal constructor(
             val dailyVars = mutableListOf<String>()
             val currentVars = mutableListOf<String>()
 
+            if (FallbackMetric.AIR_TEMPERATURE in missingMetrics) {
+                hourlyVars += "temperature_2m"
+                dailyVars += "temperature_2m_max"
+                dailyVars += "temperature_2m_min"
+                currentVars += "temperature_2m"
+            }
             if (FallbackMetric.UV_INDEX in missingMetrics) {
                 hourlyVars += "uv_index"
                 dailyVars += "uv_index_max"
@@ -247,6 +325,7 @@ class WeatherFallbackEnricher internal constructor(
 
         private data class FallbackHourSlot(
             val hourEpochMs: Long,
+            val tempC: Double?,
             val uv: Double?,
             val pressureHpa: Double?,
             val rainProbPct: Double?,
@@ -268,6 +347,18 @@ class WeatherFallbackEnricher internal constructor(
             val mergedHourly = primary.hourlyForecast?.map { h ->
                 val hourMs = Math.floorDiv(h.date.time, 3_600_000L) * 3_600_000L
                 val fb = hourlySlotsByHourMs[hourMs] ?: return@map h
+
+                val newTemp = if (h.temperature?.temperature == null &&
+                    FallbackMetric.AIR_TEMPERATURE in missingMetrics
+                ) {
+                    fb.tempC?.let {
+                        filled += FallbackMetric.AIR_TEMPERATURE
+                        (h.temperature ?: TemperatureWrapper())
+                            .copy(temperature = it.celsius)
+                    } ?: h.temperature
+                } else {
+                    h.temperature
+                }
 
                 val newUv = if (h.uV?.index == null && FallbackMetric.UV_INDEX in missingMetrics) {
                     fb.uv?.let {
@@ -335,6 +426,7 @@ class WeatherFallbackEnricher internal constructor(
                 }
 
                 h.copy(
+                    temperature = newTemp,
                     uV = newUv,
                     pressure = newPressure,
                     precipitationProbability = newRainProb,
@@ -351,6 +443,20 @@ class WeatherFallbackEnricher internal constructor(
                     hourlySlotsByHourMs[Math.floorDiv(t * 1000L, 3_600_000L) * 3_600_000L]
                 } ?: hourlySlotsByHourMs.values.minByOrNull {
                     abs(it.hourEpochMs - System.currentTimeMillis())
+                }
+
+                val curTemp = if (cur.temperature?.temperature == null &&
+                    FallbackMetric.AIR_TEMPERATURE in missingMetrics
+                ) {
+                    (fbCur?.temperature2m ?: nearestHourSlot?.tempC)
+                        ?.takeIf { it.isFinite() }
+                        ?.let {
+                            filled += FallbackMetric.AIR_TEMPERATURE
+                            (cur.temperature ?: TemperatureWrapper())
+                                .copy(temperature = it.celsius)
+                        } ?: cur.temperature
+                } else {
+                    cur.temperature
                 }
 
                 val curUv = if (cur.uV?.index == null && FallbackMetric.UV_INDEX in missingMetrics) {
@@ -422,6 +528,7 @@ class WeatherFallbackEnricher internal constructor(
                 }
 
                 cur.copy(
+                    temperature = curTemp,
                     uV = curUv,
                     pressure = curPressure,
                     relativeHumidity = curRh,
@@ -449,6 +556,7 @@ class WeatherFallbackEnricher internal constructor(
 
         private fun buildHourlySlotMap(hourly: OpenMeteoFallbackHourly?): Map<Long, FallbackHourSlot> {
             val times = hourly?.time ?: return emptyMap()
+            val temps = hourly.temperature2m
             val uvs = hourly.uvIndex
             val pressures = hourly.pressureMsl
             val probs = hourly.precipitationProbability
@@ -462,6 +570,7 @@ class WeatherFallbackEnricher internal constructor(
                 val hourMs = Math.floorDiv(times[i] * 1000L, 3_600_000L) * 3_600_000L
                 map[hourMs] = FallbackHourSlot(
                     hourEpochMs = hourMs,
+                    tempC = temps?.getOrNull(i)?.takeIf { it.isFinite() },
                     uv = uvs?.getOrNull(i)?.takeIf { it.isFinite() && it >= 0.0 },
                     pressureHpa = pressures?.getOrNull(i)?.takeIf { it.isFinite() && it > 0.0 },
                     rainProbPct = probs?.getOrNull(i)?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0),
@@ -488,11 +597,19 @@ class WeatherFallbackEnricher internal constructor(
             }
             val slotsByDay = hourlySlots.groupBy { dayFmt.format(Date(it.hourEpochMs)) }
 
+            val dailyMaxTempByKey = mutableMapOf<String, Double>()
+            val dailyMinTempByKey = mutableMapOf<String, Double>()
             val dailyMaxUvByKey = mutableMapOf<String, Double>()
             val dailyMaxProbByKey = mutableMapOf<String, Double>()
             val fbDailyTimes = fallbackDaily?.time.orEmpty()
             for (i in fbDailyTimes.indices) {
                 val key = dayFmt.format(Date(fbDailyTimes[i] * 1000L))
+                fallbackDaily?.temperature2mMax?.getOrNull(i)?.takeIf { it.isFinite() }?.let {
+                    dailyMaxTempByKey[key] = it
+                }
+                fallbackDaily?.temperature2mMin?.getOrNull(i)?.takeIf { it.isFinite() }?.let {
+                    dailyMinTempByKey[key] = it
+                }
                 fallbackDaily?.uvIndexMax?.getOrNull(i)?.takeIf { it.isFinite() && it >= 0.0 }?.let {
                     dailyMaxUvByKey[key] = it
                 }
@@ -501,12 +618,26 @@ class WeatherFallbackEnricher internal constructor(
                 }
             }
 
+            val cal = Calendar.getInstance(timeZone, Locale.US)
+
             return primaryDaily.map { day ->
                 val dayKey = dayFmt.format(day.date)
                 val daySlots = slotsByDay[dayKey].orEmpty()
 
-                val daytimeSlots = daySlots.filter { isDaytimeHour(it.hourEpochMs, timeZone) }
-                val nightSlots = daySlots.filter { !isDaytimeHour(it.hourEpochMs, timeZone) }
+                val daytimeSlots = ArrayList<FallbackHourSlot>(daySlots.size)
+                val nightSlots = ArrayList<FallbackHourSlot>(daySlots.size)
+                for (slot in daySlots) {
+                    cal.timeInMillis = slot.hourEpochMs
+                    if (cal.get(Calendar.HOUR_OF_DAY) in 6..17) {
+                        daytimeSlots.add(slot)
+                    } else {
+                        nightSlots.add(slot)
+                    }
+                }
+
+                val dayTemps = daySlots.mapNotNull { it.tempC }
+                val fallbackMaxTemp = dayTemps.maxOrNull() ?: dailyMaxTempByKey[dayKey]
+                val fallbackMinTemp = dayTemps.minOrNull() ?: dailyMinTempByKey[dayKey]
 
                 val newUv = if (day.uV?.index == null && FallbackMetric.UV_INDEX in missingMetrics) {
                     val uvMax = dailyMaxUvByKey[dayKey] ?: daySlots.mapNotNull { it.uv }.maxOrNull()
@@ -594,13 +725,23 @@ class WeatherFallbackEnricher internal constructor(
                     ?: dailyMaxProbByKey[dayKey])
 
                 val newDayHalf = fillHalfDayProb(
-                    half = day.day,
+                    half = fillHalfDayTemp(
+                        half = day.day,
+                        fallbackTempC = fallbackMaxTemp,
+                        allow = FallbackMetric.AIR_TEMPERATURE in missingMetrics,
+                        filled = filled
+                    ),
                     fallbackProb = fallbackDayProb,
                     allow = FallbackMetric.PRECIPITATION_PROBABILITY in missingMetrics,
                     filled = filled
                 )
                 val newNightHalf = fillHalfDayProb(
-                    half = day.night,
+                    half = fillHalfDayTemp(
+                        half = day.night,
+                        fallbackTempC = fallbackMinTemp,
+                        allow = FallbackMetric.AIR_TEMPERATURE in missingMetrics,
+                        filled = filled
+                    ),
                     fallbackProb = fallbackNightProb,
                     allow = FallbackMetric.PRECIPITATION_PROBABILITY in missingMetrics,
                     filled = filled
@@ -619,6 +760,22 @@ class WeatherFallbackEnricher internal constructor(
             }
         }
 
+        private fun fillHalfDayTemp(
+            half: HalfDayWrapper?,
+            fallbackTempC: Double?,
+            allow: Boolean,
+            filled: MutableSet<FallbackMetric>,
+        ): HalfDayWrapper? {
+            if (!allow || fallbackTempC == null) return half
+            if (half?.temperature?.temperature != null) return half
+            filled += FallbackMetric.AIR_TEMPERATURE
+            val updatedTemp = (half?.temperature ?: TemperatureWrapper()).copy(
+                temperature = fallbackTempC.celsius
+            )
+            return half?.copy(temperature = updatedTemp)
+                ?: HalfDayWrapper(temperature = updatedTemp)
+        }
+
         private fun fillHalfDayProb(
             half: HalfDayWrapper?,
             fallbackProb: Double?,
@@ -631,11 +788,6 @@ class WeatherFallbackEnricher internal constructor(
             val prob = PrecipitationProbability(total = fallbackProb.percent)
             return half?.copy(precipitationProbability = prob)
                 ?: HalfDayWrapper(precipitationProbability = prob)
-        }
-
-        private fun isDaytimeHour(epochMs: Long, timeZone: TimeZone): Boolean {
-            val cal = Calendar.getInstance(timeZone, Locale.US).apply { timeInMillis = epochMs }
-            return cal.get(Calendar.HOUR_OF_DAY) in 6..17
         }
     }
 }

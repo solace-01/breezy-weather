@@ -1,6 +1,7 @@
 package org.breezyweather.sources.personal.panahon
 
 import android.content.Context
+import android.content.SharedPreferences
 import breezyweather.domain.location.model.Location
 import breezyweather.domain.source.SourceFeature
 import breezyweather.domain.weather.reference.WeatherCode
@@ -10,6 +11,7 @@ import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -172,11 +174,12 @@ class PanahonAtmoConverterTest {
 
         val hourly = wrapper.hourlyForecast.shouldNotBeNull()
         hourly shouldHaveSize 3
-        hourly[0].weatherCode shouldBe WeatherCode.CLEAR
-        hourly[0].weatherText shouldBe "Clear skies"
+        hourly[0].weatherCode shouldBe WeatherCode.RAIN
+        hourly[0].weatherText shouldBe "Rain showers"
         hourly[0].temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (34.5 plusOrMinus 0.05)
         hourly[0].temperature?.feelsLike?.inCelsius.shouldNotBeNull() shouldBe (34.5 plusOrMinus 0.05)
-        hourly[0].precipitation?.total?.inMillimeters.shouldNotBeNull() shouldBe (0.0 plusOrMinus 0.01)
+        // Average of 14:00 (0.0 mm/h) and 14:15 (0.4 mm/h) captures sub-hourly rain
+        hourly[0].precipitation?.total?.inMillimeters.shouldNotBeNull() shouldBe (0.2 plusOrMinus 0.01)
 
         hourly[1].weatherCode shouldBe WeatherCode.RAIN
         hourly[1].temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (32.1 plusOrMinus 0.05)
@@ -198,8 +201,109 @@ class PanahonAtmoConverterTest {
         daily shouldHaveSize 1
         daily[0].day?.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (34.5 plusOrMinus 0.05)
         daily[0].day?.temperature?.feelsLike?.inCelsius.shouldNotBeNull() shouldBe (34.5 plusOrMinus 0.05)
+        daily[0].day?.precipitation?.total?.inMillimeters.shouldNotBeNull() shouldBe (1.8 plusOrMinus 0.01)
         daily[0].night?.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (26.2 plusOrMinus 0.05)
         daily[0].cloudCover.shouldBeNull()
+    }
+
+    @Test
+    fun `preserves null air temperature when synthesizeAirTempFromHeatIndex is false and captures convective storms`() {
+        val convectivePayload = """
+            {
+              "success": true,
+              "model": "atmo",
+              "data": {
+                "accumulated_rain_1h": [
+                  {"forecast_at": "2026-12-11 08:00:00", "value": 0.0},
+                  {"forecast_at": "2026-12-11 09:00:00", "value": 0.0},
+                  {"forecast_at": "2026-12-11 10:00:00", "value": 0.0},
+                  {"forecast_at": "2026-12-11 11:00:00", "value": 0.0},
+                  {"forecast_at": "2026-12-11 12:00:00", "value": 0.0},
+                  {"forecast_at": "2026-12-11 13:00:00", "value": 0.0},
+                  {"forecast_at": "2026-12-11 14:00:00", "value": 0.0},
+                  {"forecast_at": "2026-12-11 14:15:00", "value": 4.0},
+                  {"forecast_at": "2026-12-11 14:30:00", "value": 12.0},
+                  {"forecast_at": "2026-12-11 14:45:00", "value": 8.0},
+                  {"forecast_at": "2026-12-11 15:00:00", "value": 0.0},
+                  {"forecast_at": "2026-12-11 16:00:00", "value": 0.0}
+                ],
+                "heat_index": [
+                  {"forecast_at": "2026-12-11 08:00:00", "value": 34.0},
+                  {"forecast_at": "2026-12-11 09:00:00", "value": 36.0},
+                  {"forecast_at": "2026-12-11 10:00:00", "value": 38.0},
+                  {"forecast_at": "2026-12-11 11:00:00", "value": 39.5},
+                  {"forecast_at": "2026-12-11 12:00:00", "value": 40.5},
+                  {"forecast_at": "2026-12-11 13:00:00", "value": 41.0},
+                  {"forecast_at": "2026-12-11 14:00:00", "value": 39.0},
+                  {"forecast_at": "2026-12-11 14:30:00", "value": 35.0},
+                  {"forecast_at": "2026-12-11 15:00:00", "value": 33.0},
+                  {"forecast_at": "2026-12-11 16:00:00", "value": 32.0}
+                ],
+                "icon": [
+                  {"forecast_at": "2026-12-11 08:00:00", "value": "icon-partly-cloudy-skies"},
+                  {"forecast_at": "2026-12-11 09:00:00", "value": "icon-partly-cloudy-skies"},
+                  {"forecast_at": "2026-12-11 10:00:00", "value": "icon-partly-cloudy-skies"},
+                  {"forecast_at": "2026-12-11 11:00:00", "value": "icon-partly-cloudy-skies"},
+                  {"forecast_at": "2026-12-11 12:00:00", "value": "icon-partly-cloudy-skies"},
+                  {"forecast_at": "2026-12-11 13:00:00", "value": "icon-partly-cloudy-skies"},
+                  {"forecast_at": "2026-12-11 14:00:00", "value": "icon-partly-cloudy-skies"},
+                  {"forecast_at": "2026-12-11 14:30:00", "value": "icon-thunderstorm"},
+                  {"forecast_at": "2026-12-11 15:00:00", "value": "icon-partly-cloudy-skies"},
+                  {"forecast_at": "2026-12-11 16:00:00", "value": "icon-partly-cloudy-skies"}
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val manilaTz = TimeZone.getTimeZone("Asia/Manila")
+        val nowMs = ISO8601Utils.parse("2026-12-11T06:10:00Z").time
+
+        val wrapper = PanahonAtmoConverter.convertDirectJson(
+            rawJson = convectivePayload,
+            timeZone = manilaTz,
+            nowEpochMs = nowMs,
+            synthesizeAirTempFromHeatIndex = false
+        )
+
+        val hourly = wrapper.hourlyForecast.shouldNotBeNull()
+        hourly shouldHaveSize 9
+        // Air temperature left null when absent so WeatherFallbackEnricher supplies 2m air temp
+        hourly[0].temperature?.temperature.shouldBeNull()
+        hourly[0].temperature?.feelsLike?.inCelsius.shouldNotBeNull() shouldBe (34.0 plusOrMinus 0.05)
+
+        val twoPm = hourly[6]
+        // (0 + 4 + 12 + 8) / 4 = 6.0 mm; thunderstorm icon from 14:30 preserved over 14:00 partly cloudy
+        twoPm.precipitation?.total?.inMillimeters.shouldNotBeNull() shouldBe (6.0 plusOrMinus 0.05)
+        twoPm.weatherCode shouldBe WeatherCode.THUNDERSTORM
+
+        val current = wrapper.current.shouldNotBeNull()
+        current.temperature?.temperature.shouldBeNull()
+        current.temperature?.feelsLike?.inCelsius.shouldNotBeNull() shouldBe (39.0 plusOrMinus 0.05)
+
+        val daily = wrapper.dailyForecast.shouldNotBeNull().single()
+        daily.day?.weatherCode shouldBe WeatherCode.THUNDERSTORM
+        daily.day?.precipitation?.total?.inMillimeters.shouldNotBeNull() shouldBe (6.0 plusOrMinus 0.05)
+    }
+
+    @Test
+    fun `reports active PANaHON display name for atmo vs ecmwf`() {
+        val prefsMap = mutableMapOf<String, String?>()
+        val prefs = mockk<SharedPreferences>(relaxed = true) {
+            every { getString(any(), any()) } answers { prefsMap[firstArg()] ?: secondArg() }
+        }
+        val ctx = mockk<Context>(relaxed = true) {
+            every { getSharedPreferences(any(), any()) } returns prefs
+        }
+        val service = PanahonAtmoService(
+            context = ctx,
+            okHttpClient = OkHttpClient(),
+            jsonConverterFactory = json.asConverterFactory("application/json".toMediaType()),
+            callAdapterFactory = RxJava3CallAdapterFactory.create()
+        )
+
+        service.getActiveModelDisplayName() shouldBe "PAGASA PANaHON (Atmo AI)"
+        prefsMap["model"] = "ecmwf"
+        service.getActiveModelDisplayName() shouldBe "PAGASA PANaHON (ECMWF)"
     }
 
     @Test

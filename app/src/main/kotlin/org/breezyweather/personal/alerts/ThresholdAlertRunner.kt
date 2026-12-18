@@ -9,6 +9,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.breezyweather.domain.location.model.getPlace
 import org.breezyweather.personal.aqi.LiveAqiRepository
 import org.breezyweather.sources.SourceManager
+import org.breezyweather.sources.personal.panahon.PanahonAtmoService
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -50,6 +51,12 @@ class ThresholdAlertRunner @Inject constructor(
         updatedLocations: List<Location>,
         nowEpochMs: Long = System.currentTimeMillis(),
     ) {
+        val enabledPairs = updatedLocations.mapNotNull { location ->
+            val config = store.getConfig(location.formattedId)
+            if (config.enabled) location to config else null
+        }
+        if (enabledPairs.isEmpty()) return
+
         if (!ThresholdAlertNotifier.hasNotificationPermission(context)) {
             store.saveLastCheckStatus(nowEpochMs, "Skipped: notification permission needed")
             return
@@ -59,9 +66,7 @@ class ThresholdAlertRunner @Inject constructor(
         var postedCount = 0
         var suppressedCount = 0
 
-        for (location in updatedLocations) {
-            val config = store.getConfig(location.formattedId)
-            if (!config.enabled) continue
+        for ((location, config) in enabledPairs) {
 
             val input = buildEvaluationInput(
                 location = location,
@@ -121,7 +126,7 @@ class ThresholdAlertRunner @Inject constructor(
         } else {
             Next12hPeakSnapshot(
                 forecastModelName = resolveSourceDisplayName(location.forecastSource),
-                aqiModelName = resolveSourceDisplayName(location.airQualitySource ?: location.forecastSource),
+                aqiModelName = resolveAqiSourceDisplayName(location),
                 hasWeatherData = false
             )
         }
@@ -140,7 +145,7 @@ class ThresholdAlertRunner @Inject constructor(
         if (input == null) {
             val emptyPeaks = Next12hPeakSnapshot(
                 forecastModelName = resolveSourceDisplayName(location.forecastSource),
-                aqiModelName = resolveSourceDisplayName(location.airQualitySource ?: location.forecastSource),
+                aqiModelName = resolveAqiSourceDisplayName(location),
                 hasWeatherData = false
             )
             val summary = "No cached weather data yet — refresh home screen first"
@@ -207,7 +212,7 @@ class ThresholdAlertRunner @Inject constructor(
             ?: weatherRepository.getWeatherByLocationId(location.formattedId)
             ?: return null
         val forecastModelName = resolveSourceDisplayName(location.forecastSource)
-        val aqiModelName = resolveSourceDisplayName(location.airQualitySource ?: location.forecastSource)
+        val aqiModelName = resolveAqiSourceDisplayName(location)
 
         val liveStation = if (includeLiveAqi && location.isUsable) {
             withTimeoutOrNull(LIVE_AQI_TIMEOUT_MS) {
@@ -247,7 +252,15 @@ class ThresholdAlertRunner @Inject constructor(
     }
 
     fun resolveSourceDisplayName(sourceId: String): String {
-        return sourceManager.getSource(sourceId)?.name ?: sourceId
+        return when (val src = sourceManager.getSource(sourceId)) {
+            is PanahonAtmoService -> src.getActiveModelDisplayName()
+            else -> src?.name ?: sourceId
+        }
+    }
+
+    fun resolveAqiSourceDisplayName(location: Location): String {
+        val effectiveId = location.airQualitySource?.takeIf { it.isNotBlank() } ?: location.forecastSource
+        return resolveSourceDisplayName(effectiveId)
     }
 
     companion object {

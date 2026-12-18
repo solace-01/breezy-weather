@@ -27,10 +27,10 @@ object AqiGeoAndScaleUtils {
         val iHigh: Double,
     )
 
-    // US EPA PM2.5 24-hour breakpoints (2012/2024 standard interpolation)
+    // US EPA PM2.5 24-hour breakpoints (2024 standard)
     private val PM25_EPA_BREAKPOINTS = listOf(
-        EpaBreakpoint(0.0, 12.0, 0.0, 50.0),
-        EpaBreakpoint(12.1, 35.4, 51.0, 100.0),
+        EpaBreakpoint(0.0, 9.0, 0.0, 50.0),
+        EpaBreakpoint(9.1, 35.4, 51.0, 100.0),
         EpaBreakpoint(35.5, 55.4, 101.0, 150.0),
         EpaBreakpoint(55.5, 150.4, 151.0, 200.0),
         EpaBreakpoint(150.5, 250.4, 201.0, 300.0),
