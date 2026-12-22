@@ -75,6 +75,7 @@ import org.breezyweather.common.utils.UnitUtils
 import org.breezyweather.domain.settings.SettingsManager
 // --- PERSONAL FORK HOOKUP ---
 import org.breezyweather.personal.ui.common.ModelIndicatorChip
+import org.breezyweather.personal.ui.common.PrecipitationSectionSourceHeader
 import org.breezyweather.personal.ui.common.ScrubbedHeaderSlot
 import org.breezyweather.personal.ui.common.rememberChartScrubHolder
 import org.breezyweather.personal.ui.common.rememberIndexedMarkerListener
@@ -140,6 +141,14 @@ fun DetailsPrecipitation(
         item(key = "model_indicator") {
             ModelIndicatorChip(location = location, screen = DetailScreen.TAG_PRECIPITATION)
         }
+        item(key = "hourly_rain_source_header") {
+            PrecipitationSectionSourceHeader(
+                title = stringResource(R.string.personal_precip_section_hourly_rain),
+                location = location,
+                isProbabilitySection = false,
+                modifier = Modifier.padding(bottom = dimensionResource(R.dimen.small_margin))
+            )
+        }
         // --- END PERSONAL FORK HOOKUP ---
         item {
             // --- PERSONAL FORK HOOKUP ---
@@ -183,10 +192,13 @@ fun DetailsPrecipitation(
                 DetailsSectionDivider()
             }
             item {
-                Text(
-                    text = stringResource(R.string.precipitation_probability),
-                    style = MaterialTheme.typography.headlineSmall
+                // --- PERSONAL FORK HOOKUP ---
+                PrecipitationSectionSourceHeader(
+                    title = stringResource(R.string.precipitation_probability),
+                    location = location,
+                    isProbabilitySection = true
                 )
+                // --- END PERSONAL FORK HOOKUP ---
             }
             item {
                 Spacer(modifier = Modifier.height(dimensionResource(R.dimen.small_margin)))

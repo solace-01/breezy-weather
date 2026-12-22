@@ -280,7 +280,7 @@ fun ModelIndicatorChip(
     Surface(
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = modifier.padding(bottom = 8.dp)
+        modifier = modifier.padding(top = 4.dp, bottom = 8.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -301,5 +301,88 @@ fun ModelIndicatorChip(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+/**
+ * Subtle section header with an inline source tag (e.g. `Hourly rain [PAGASA PANaHON]` or
+ * `Precipitation probability [Open-Meteo Fallback]`) so data provenance is immediately clear.
+ */
+@Composable
+fun PrecipitationSectionSourceHeader(
+    title: String,
+    location: Location,
+    isProbabilitySection: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val entryPoint = remember(context.applicationContext) {
+        EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            ModelIndicatorEntryPoint::class.java
+        )
+    }
+    val sourceManager = remember(entryPoint) { entryPoint.sourceManager() }
+    val fallbackStore = remember(entryPoint) { entryPoint.weatherFallbackStore() }
+    val fallbackTag = stringResource(R.string.personal_source_tag_fallback_open_meteo)
+
+    val sourceTag = remember(
+        location.formattedId,
+        location.forecastSource,
+        isProbabilitySection,
+        sourceManager,
+        fallbackStore,
+        fallbackTag
+    ) {
+        val fallbackMetrics = fallbackStore.getFallbackMetrics(
+            locationId = location.formattedId,
+            forecastSourceId = location.forecastSource
+        )
+        if (isProbabilitySection && FallbackMetric.PRECIPITATION_PROBABILITY in fallbackMetrics) {
+            fallbackTag
+        } else {
+            val rawName = when (val src = sourceManager.getSource(location.forecastSource)) {
+                is PanahonAtmoService -> src.getActiveModelDisplayName()
+                else -> src?.name
+            }?.takeIf { it.isNotBlank() } ?: location.forecastSource
+            shortenSectionSourceTag(rawName)
+        }
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest
+        ) {
+            Text(
+                text = sourceTag,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+    }
+}
+
+private fun shortenSectionSourceTag(fullName: String): String {
+    return when {
+        fullName.contains("PAGASA PANaHON", ignoreCase = true) -> "PAGASA PANaHON"
+        fullName.contains("WeatherNext", ignoreCase = true) -> "Google WeatherNext"
+        fullName.contains("ECMWF AIFS", ignoreCase = true) -> "ECMWF AIFS"
+        fullName.contains("Open-Meteo Ensemble", ignoreCase = true) -> "Open-Meteo ENS"
+        else -> fullName
     }
 }

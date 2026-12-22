@@ -666,4 +666,184 @@ class ThresholdAlertEvaluatorTest {
             // Blank airQualitySource falls back cleanly to forecastSource display name
             runner.resolveAqiSourceDisplayName(locBlankAqi) shouldBe "PAGASA PANaHON (Atmo AI)"
         }
+
+    @Test
+    fun `minimum rainfall guard blocks 80pct trace drizzle 0_1 mm unless trace alerts are explicitly allowed`() {
+        val nowMs = manilaEpoch(hour = 12, minute = 0)
+        val plus2h = nowMs + 2L * hourMs
+
+        val traceInput = ThresholdEvaluationInput(
+            locationId = "loc1",
+            locationName = "Santo Tomas",
+            forecastModelName = "PAGASA PANaHON (Atmo AI)",
+            aqiModelName = "NASA GEOS-CF v2",
+            timeZoneId = manilaTz.id,
+            nowEpochMs = nowMs,
+            rainProbFallbackSourceName = ThresholdAlertRunner.OPEN_METEO_FALLBACK_LABEL,
+            hourlyPoints = listOf(
+                HourlyAlertPoint(
+                    timestampEpochMs = plus2h,
+                    precipitationProbPct = 80.0,
+                    precipitationIntensityMmH = 0.1
+                )
+            )
+        )
+
+        // Default 0.5 mm/h guard blocks false 80% / 0.1 mm trace drizzle alert
+        val blocked = ThresholdAlertEvaluator.evaluate(
+            traceInput,
+            baseConfig("loc1").copy(rainMinAmountGuardMmH = 0.5)
+        ) { null }
+        blocked.shouldBeEmpty()
+
+        // Explicitly setting guard = 0.0 allows trace-rain alerts AND attributes Open-Meteo (Fallback) truthfully
+        val allowed = ThresholdAlertEvaluator.evaluate(
+            traceInput,
+            baseConfig("loc1").copy(rainMinAmountGuardMmH = 0.0)
+        ) { null }
+        allowed shouldHaveSize 1
+        val trigger = allowed.single()
+        trigger.modelName shouldBe ThresholdAlertRunner.OPEN_METEO_FALLBACK_LABEL
+        trigger.honestSourceAttribution shouldBe
+            "Open-Meteo (Fallback) (Rain %) · PAGASA PANaHON (Atmo AI) (mm/h)"
+        val expanded = ThresholdAlertEvaluator.formatExpandedBody(trigger, "2:00 PM – 3:00 PM")
+        expanded.contains("Open-Meteo (Fallback)") shouldBe true
+        (expanded.contains("Source: PAGASA PANaHON (Atmo AI)\n")) shouldBe false
+    }
+
+    @Test
+    fun `dual-model precipitation alerts evaluate EITHER vs BOTH agree with truthful source attribution`() {
+        val nowMs = manilaEpoch(hour = 11, minute = 0)
+        val h2pm = nowMs + 3L * hourMs
+        val h3pm = nowMs + 4L * hourMs
+
+        val atmoSeries = RainModelSeries(
+            modelId = "panahon_atmo",
+            modelName = "PAGASA PANaHON (Atmo AI)",
+            shortName = "Atmo AI",
+            probSourceName = ThresholdAlertRunner.OPEN_METEO_FALLBACK_LABEL,
+            hourlyPoints = listOf(
+                HourlyAlertPoint(h2pm, precipitationProbPct = 80.0, precipitationIntensityMmH = 4.2),
+                HourlyAlertPoint(h3pm, weatherCode = breezyweather.domain.weather.reference.WeatherCode.CLOUDY)
+            )
+        )
+        val metNetDrySeries = RainModelSeries(
+            modelId = "google_metnet",
+            modelName = "Google MetNet Global",
+            shortName = "MetNet",
+            hourlyPoints = listOf(
+                HourlyAlertPoint(h2pm, precipitationProbPct = 20.0, precipitationIntensityMmH = 0.3)
+            )
+        )
+        val metNetRainSeries = RainModelSeries(
+            modelId = "google_metnet",
+            modelName = "Google MetNet Global",
+            shortName = "MetNet",
+            hourlyPoints = listOf(
+                HourlyAlertPoint(h2pm, precipitationProbPct = 75.0, precipitationIntensityMmH = 3.1)
+            )
+        )
+
+        val disagreeInput = ThresholdEvaluationInput(
+            locationId = "loc1",
+            locationName = "Santo Tomas",
+            forecastModelName = "PAGASA PANaHON (Atmo AI)",
+            aqiModelName = "NASA GEOS-CF v2",
+            timeZoneId = manilaTz.id,
+            nowEpochMs = nowMs,
+            hourlyPoints = atmoSeries.hourlyPoints,
+            rainPrimarySeries = atmoSeries,
+            rainSecondarySeries = metNetDrySeries,
+            rainProbFallbackSourceName = ThresholdAlertRunner.OPEN_METEO_FALLBACK_LABEL
+        )
+
+        // EITHER mode: fires when Atmo warns, displaying BOTH models' peaks in subtitle & expanded view
+        val eitherTriggers = ThresholdAlertEvaluator.evaluate(
+            disagreeInput,
+            baseConfig("loc1").copy(
+                rainDualModelMode = DualModelTriggerMode.EITHER,
+                rainMinAmountGuardMmH = 0.5
+            )
+        ) { null }
+        eitherTriggers shouldHaveSize 1
+        val eitherRain = eitherTriggers.single()
+        eitherRain.rainPrimaryReading!!.triggered shouldBe true
+        eitherRain.rainSecondaryReading!!.triggered shouldBe false
+
+        val headline = ThresholdAlertEvaluator.formatGoogleHeadline(eitherRain, "2:00 PM", manilaTz)
+        headline shouldBe "Rain (4.2 mm/h) around 2:00 PM, then cloudy"
+
+        val subtitle = ThresholdAlertEvaluator.formatGoogleSubtitle(eitherRain, "2:00 PM – 3:00 PM")
+        subtitle shouldBe "🌧️ 80% · Atmo AI 4.2 mm / MetNet 0.3 mm · Santo Tomas"
+
+        val expanded = ThresholdAlertEvaluator.formatExpandedBody(eitherRain, "2:00 PM – 3:00 PM")
+        expanded.contains("1 of 2 models warns") shouldBe true
+        expanded.contains("PAGASA PANaHON (Atmo AI): 4.2 mm/h (warns)") shouldBe true
+        expanded.contains("Google MetNet Global: 0.3 mm/h, 20% (below threshold)") shouldBe true
+        expanded.contains("Rain %: 80% via Open-Meteo (Fallback)") shouldBe true
+
+        // BOTH mode: suppressed when only 1 model crosses threshold
+        ThresholdAlertEvaluator.evaluate(
+            disagreeInput,
+            baseConfig("loc1").copy(
+                rainDualModelMode = DualModelTriggerMode.BOTH,
+                rainMinAmountGuardMmH = 0.5
+            )
+        ) { null }.shouldBeEmpty()
+
+        // BOTH mode: fires when BOTH Atmo AI and MetNet agree above threshold
+        val agreeInput = disagreeInput.copy(rainSecondarySeries = metNetRainSeries)
+        val bothTriggers = ThresholdAlertEvaluator.evaluate(
+            agreeInput,
+            baseConfig("loc1").copy(
+                rainDualModelMode = DualModelTriggerMode.BOTH,
+                rainMinAmountGuardMmH = 0.5
+            )
+        ) { null }
+        bothTriggers shouldHaveSize 1
+        val bothRain = bothTriggers.single()
+        ThresholdAlertEvaluator.formatGoogleSubtitle(bothRain, "2:00 PM – 3:00 PM") shouldBe
+            "🌧️ 80% · Atmo AI 4.2 mm / MetNet 3.1 mm · Santo Tomas"
+        ThresholdAlertEvaluator.formatExpandedBody(bothRain, "2:00 PM – 3:00 PM")
+            .contains("Both models agree") shouldBe true
+    }
+
+    @Test
+    fun `Google-style UV and AQI headlines, subtitles, and UV fallback attribution are clean and honest`() {
+        val nowMs = manilaEpoch(hour = 8, minute = 0)
+        val middayMs = manilaEpoch(hour = 12, minute = 0)
+
+        val input = ThresholdEvaluationInput(
+            locationId = "loc1",
+            locationName = "Santo Tomas",
+            forecastModelName = "PAGASA PANaHON (Atmo AI)",
+            aqiModelName = "NASA GEOS-CF v2",
+            timeZoneId = manilaTz.id,
+            nowEpochMs = nowMs,
+            uvFallbackSourceName = ThresholdAlertRunner.OPEN_METEO_FALLBACK_LABEL,
+            hourlyPoints = listOf(
+                HourlyAlertPoint(
+                    timestampEpochMs = middayMs,
+                    uvIndex = 9.2,
+                    usAqi = 110
+                )
+            )
+        )
+
+        val triggers = ThresholdAlertEvaluator.evaluate(input, baseConfig("loc1")) { null }
+            .associateBy { it.metricType }
+
+        val uv = triggers[ThresholdMetricType.UV]!!
+        uv.modelName shouldBe ThresholdAlertRunner.OPEN_METEO_FALLBACK_LABEL
+        ThresholdAlertEvaluator.formatGoogleHeadline(uv, "12:00 PM", manilaTz) shouldBe
+            "High UV (9) around midday"
+        ThresholdAlertEvaluator.formatGoogleSubtitle(uv, "12:00 PM – 1:00 PM") shouldBe
+            "☀️ UV 9.2 · 12:00 PM – 1:00 PM · Santo Tomas"
+
+        val aqi = triggers[ThresholdMetricType.AQI]!!
+        ThresholdAlertEvaluator.formatGoogleHeadline(aqi, "12:00 PM", manilaTz) shouldBe
+            "Unhealthy air (AQI 110) expected"
+        ThresholdAlertEvaluator.formatGoogleSubtitle(aqi, "12:00 PM – 1:00 PM") shouldBe
+            "😷 US AQI 110 · NASA GEOS-CF · Santo Tomas"
+    }
 }

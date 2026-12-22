@@ -20,11 +20,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -38,6 +41,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -192,8 +199,16 @@ fun ThresholdAlertsSettingsScreen(
 
     val activeLocation = uiState.selectedLocation
     val activeConfig = uiState.currentConfig
+    val selectableRainModels = remember(activeLocation?.formattedId, activeLocation?.forecastSource) {
+        activeLocation?.let { runner.getSelectableRainModels(it) }.orEmpty()
+    }
 
-    LaunchedEffect(activeLocation?.formattedId, activeConfig.includeLiveNearbyAqi) {
+    LaunchedEffect(
+        activeLocation?.formattedId,
+        activeConfig.includeLiveNearbyAqi,
+        activeConfig.rainPrimaryModelId,
+        activeConfig.rainSecondaryModelId
+    ) {
         val loc = activeLocation
         if (loc == null) {
             peaksSnapshot = null
@@ -297,6 +312,10 @@ fun ThresholdAlertsSettingsScreen(
                 val locationName = loc.getPlace(context)
                 val forecastModelName = runner.resolveSourceDisplayName(loc.forecastSource)
                 val aqiModelName = runner.resolveAqiSourceDisplayName(loc)
+                val primaryRainModelName = runner.resolveRainModelDisplayName(activeConfig.rainPrimaryModelId)
+                val secondaryRainModelName = activeConfig.rainSecondaryModelId
+                    .takeIf { it.isNotBlank() && it != LocationAlertConfig.RAIN_MODEL_NONE && it != activeConfig.rainPrimaryModelId }
+                    ?.let { runner.resolveRainModelDisplayName(it) }
 
                 if (allLocations.size > 1) {
                     item(key = "personal_alerts_location_chips") {
@@ -374,7 +393,8 @@ fun ThresholdAlertsSettingsScreen(
                                 val posted = ThresholdAlertNotifier.sendTestNotification(
                                     context = context,
                                     location = loc,
-                                    modelName = forecastModelName
+                                    primaryModelName = primaryRainModelName,
+                                    secondaryModelName = secondaryRainModelName
                                 )
                                 scope.launch {
                                     snackbarHostState.showSnackbar(
@@ -436,6 +456,8 @@ fun ThresholdAlertsSettingsScreen(
                     RainAlertCard(
                         config = activeConfig,
                         enabled = controlsEnabled,
+                        rainModels = selectableRainModels,
+                        resolveModelDisplayName = { id -> runner.resolveRainModelDisplayName(id) },
                         onUpdate = ::updateConfig
                     )
                 }
@@ -471,6 +493,24 @@ fun ThresholdAlertsSettingsScreen(
                         enabled = controlsEnabled,
                         onSelectHours = { hours ->
                             updateConfig { it.copy(cooldownHours = hours) }
+                        }
+                    )
+                }
+
+                smallSeparatorItem()
+
+                // 6. OPTIONAL GOOGLE-STYLE COMPACT DAILY SUMMARY TOGGLE
+                switchPreferenceItem(R.string.personal_alerts_compact_summary_title) { titleId ->
+                    SwitchPreferenceView(
+                        title = stringResource(titleId),
+                        summary = { ctx, _ -> ctx.getString(R.string.personal_alerts_compact_summary_summary) },
+                        checked = activeConfig.compactDailySummaryEnabled,
+                        withState = false,
+                        enabled = controlsEnabled,
+                        isFirst = true,
+                        isLast = true,
+                        onValueChanged = { checked ->
+                            updateConfig { it.copy(compactDailySummaryEnabled = checked) }
                         }
                     )
                 }
@@ -648,11 +688,20 @@ private fun LiveStatusCard(
                         )
                     } else {
                         val rainMm = peaks.maxRainMmH?.let { String.format(Locale.US, "%.1f mm/h", it) } ?: "—"
-                        val rainProb = peaks.maxRainProbPct?.let { "$it%" } ?: "—"
+                        val rainProb = peaks.maxRainProbPct?.let { pct ->
+                            if (!peaks.rainProbFallbackSource.isNullOrBlank()) "$pct% Open-Meteo" else "$pct%"
+                        } ?: "—"
+                        val secPart = if (!peaks.secondaryRainModelShortName.isNullOrBlank()) {
+                            val secMm = peaks.secondaryMaxRainMmH?.let { String.format(Locale.US, "%.1f mm/h", it) } ?: "—"
+                            " / ${peaks.secondaryRainModelShortName} $secMm"
+                        } else {
+                            ""
+                        }
+                        val primaryLabel = peaks.primaryRainModelShortName.ifBlank { "Rain" }
                         val uvText = peaks.maxUv?.let { String.format(Locale.US, "%.1f", it) } ?: "—"
                         val aqiText = peaks.maxUsAqi?.toString() ?: "—"
                         Text(
-                            text = "Rain: $rainMm ($rainProb) · UV: $uvText · AQI: $aqiText",
+                            text = "$primaryLabel $rainMm$secPart ($rainProb) · UV: $uvText · AQI: $aqiText",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface
@@ -710,9 +759,15 @@ private fun LiveStatusCard(
 private fun RainAlertCard(
     config: LocationAlertConfig,
     enabled: Boolean,
+    rainModels: List<RainModelOption>,
+    resolveModelDisplayName: (String) -> String,
     onUpdate: ((LocationAlertConfig) -> LocationAlertConfig) -> Unit,
 ) {
     val active = enabled && config.rainEnabled
+    val hasSecondary = config.rainSecondaryModelId.isNotBlank() &&
+        config.rainSecondaryModelId != LocationAlertConfig.RAIN_MODEL_NONE &&
+        config.rainSecondaryModelId != config.rainPrimaryModelId
+
     Material3ExpressiveCardListItem(
         elevation = if (enabled) defaultCardListItemElevation else 0.dp,
         isFirst = true,
@@ -750,7 +805,100 @@ private fun RainAlertCard(
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+            // Dual-Model Selection
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (active) 1f else 0.55f)
+            ) {
+                Text(
+                    text = stringResource(R.string.personal_alerts_dual_models_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                RainModelDropdownRow(
+                    label = stringResource(R.string.personal_alerts_primary_model_label),
+                    selectedDisplayName = resolveModelDisplayName(config.rainPrimaryModelId),
+                    selectedModelId = config.rainPrimaryModelId,
+                    options = rainModels,
+                    includeNoneOption = false,
+                    enabled = active,
+                    onSelect = { newId ->
+                        onUpdate { cur ->
+                            val adjustedSecondary = if (cur.rainSecondaryModelId == newId) {
+                                LocationAlertConfig.RAIN_MODEL_NONE
+                            } else {
+                                cur.rainSecondaryModelId
+                            }
+                            cur.copy(
+                                rainPrimaryModelId = newId,
+                                rainSecondaryModelId = adjustedSecondary
+                            )
+                        }
+                    }
+                )
+
+                RainModelDropdownRow(
+                    label = stringResource(R.string.personal_alerts_secondary_model_label),
+                    selectedDisplayName = if (hasSecondary) {
+                        resolveModelDisplayName(config.rainSecondaryModelId)
+                    } else {
+                        stringResource(R.string.personal_alerts_secondary_model_none)
+                    },
+                    selectedModelId = if (hasSecondary) config.rainSecondaryModelId else LocationAlertConfig.RAIN_MODEL_NONE,
+                    options = rainModels.filter { it.modelId != config.rainPrimaryModelId },
+                    includeNoneOption = true,
+                    enabled = active,
+                    onSelect = { newId ->
+                        onUpdate { it.copy(rainSecondaryModelId = newId) }
+                    }
+                )
+
+                if (hasSecondary) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(R.string.personal_alerts_dual_mode_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = config.rainDualModelMode == DualModelTriggerMode.EITHER,
+                            enabled = active,
+                            onClick = { onUpdate { it.copy(rainDualModelMode = DualModelTriggerMode.EITHER) } },
+                            label = { Text(stringResource(R.string.personal_alerts_dual_mode_either)) }
+                        )
+                        FilterChip(
+                            selected = config.rainDualModelMode == DualModelTriggerMode.BOTH,
+                            enabled = active,
+                            onClick = { onUpdate { it.copy(rainDualModelMode = DualModelTriggerMode.BOTH) } },
+                            label = { Text(stringResource(R.string.personal_alerts_dual_mode_both)) }
+                        )
+                    }
+                    Text(
+                        text = stringResource(
+                            if (config.rainDualModelMode == DualModelTriggerMode.EITHER) {
+                                R.string.personal_alerts_dual_mode_either_desc
+                            } else {
+                                R.string.personal_alerts_dual_mode_both_desc
+                            }
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -786,7 +934,7 @@ private fun RainAlertCard(
                 )
             }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             SliderRow(
                 title = stringResource(R.string.personal_alerts_rain_intensity_title),
@@ -826,7 +974,45 @@ private fun RainAlertCard(
                 }
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (active) 1f else 0.55f)
+            ) {
+                Text(
+                    text = stringResource(R.string.personal_alerts_min_guard_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.personal_alerts_min_guard_explain),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val guardOptions = listOf(
+                        0.5 to "≥ 0.5 mm/h",
+                        1.0 to "≥ 1.0 mm/h",
+                        0.2 to "≥ 0.2 mm/h",
+                        0.0 to stringResource(R.string.personal_alerts_min_guard_off)
+                    )
+                    guardOptions.forEach { (mm, label) ->
+                        FilterChip(
+                            selected = abs(config.rainMinAmountGuardMmH - mm) < 0.05,
+                            enabled = active,
+                            onClick = { onUpdate { it.copy(rainMinAmountGuardMmH = mm) } },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = stringResource(R.string.personal_alerts_rain_mode_title),
                 style = MaterialTheme.typography.labelLarge,
@@ -845,6 +1031,93 @@ private fun RainAlertCard(
                     enabled = active,
                     onClick = { onUpdate { it.copy(rainMatchMode = RainMatchMode.BOTH) } },
                     label = { Text(stringResource(R.string.personal_alerts_rain_mode_both)) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RainModelDropdownRow(
+    label: String,
+    selectedDisplayName: String,
+    selectedModelId: String,
+    options: List<RainModelOption>,
+    includeNoneOption: Boolean,
+    enabled: Boolean,
+    onSelect: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = enabled) { expanded = true }
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = selectedDisplayName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Outlined.ArrowDropDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            if (includeNoneOption) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.personal_alerts_secondary_model_none)) },
+                    leadingIcon = if (selectedModelId == LocationAlertConfig.RAIN_MODEL_NONE) {
+                        { Icon(Icons.Filled.Check, contentDescription = null) }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(LocationAlertConfig.RAIN_MODEL_NONE)
+                    }
+                )
+            }
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.displayName) },
+                    leadingIcon = if (option.modelId == selectedModelId) {
+                        { Icon(Icons.Filled.Check, contentDescription = null) }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(option.modelId)
+                    }
                 )
             }
         }

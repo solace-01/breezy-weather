@@ -278,6 +278,50 @@ class ModelCompareAlignmentTest {
         probSnap.alignedSeries[0].hourlyValues.isEmpty() shouldBe true
     }
 
+    @Test
+    fun `compare precipitation amount Y-axis scales dynamically instead of stretching to 15 mm on light rain`() {
+        val lightSeries = listOf(
+            AlignedModelSeries(
+                compareId = "panahon_atmo",
+                displayName = "Atmo AI",
+                colorIndex = 0,
+                hourlyValues = mapOf(1_000L to 0.1, 2_000L to 0.8, 3_000L to 1.0)
+            )
+        )
+        val (minLight, maxLight, stepLight) = computeChartBounds(
+            activeSeries = lightSeries,
+            metric = CompareMetric.PRECIPITATION,
+            precipSubMode = PrecipSubMode.AMOUNT_MM,
+            convert = { it },
+            temperatureUnit = org.breezyweather.unit.temperature.TemperatureUnit.CELSIUS,
+            precipitationUnit = org.breezyweather.unit.precipitation.PrecipitationUnit.MILLIMETER,
+            speedUnit = org.breezyweather.unit.speed.SpeedUnit.KILOMETER_PER_HOUR
+        )
+        minLight shouldBe 0.0
+        maxLight shouldBe 3.0
+        stepLight shouldBe 1.0
+
+        val moderateSeries = listOf(
+            AlignedModelSeries(
+                compareId = "panahon_atmo",
+                displayName = "Atmo AI",
+                colorIndex = 0,
+                hourlyValues = mapOf(1_000L to 5.0, 2_000L to 1.0)
+            )
+        )
+        val (_, maxMod, stepMod) = computeChartBounds(
+            activeSeries = moderateSeries,
+            metric = CompareMetric.PRECIPITATION,
+            precipSubMode = PrecipSubMode.AMOUNT_MM,
+            convert = { it },
+            temperatureUnit = org.breezyweather.unit.temperature.TemperatureUnit.CELSIUS,
+            precipitationUnit = org.breezyweather.unit.precipitation.PrecipitationUnit.MILLIMETER,
+            speedUnit = org.breezyweather.unit.speed.SpeedUnit.KILOMETER_PER_HOUR
+        )
+        maxMod shouldBe 8.0
+        stepMod shouldBe 2.0
+    }
+
     private fun epochMs(
         tz: TimeZone,
         year: Int,

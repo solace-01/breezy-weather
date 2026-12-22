@@ -253,4 +253,26 @@
     <string name="personal_alerts_aqi_scale_hints" translatable="false">50 Moderate · 100 Sensitive · 150 Unhealthy</string>
     <string name="personal_alerts_cooldown_card_title" translatable="false">Quiet Repeat Cooldown</string>
     <string name="personal_alerts_cooldown_explain" translatable="false">Avoid repeat alerts for the same event.</string>
+
+    <!-- Dual-Model Rain Alerts & Google-Style Summary -->
+    <string name="personal_alerts_dual_models_title" translatable="false">Rain forecast models (Dual-Model)</string>
+    <string name="personal_alerts_primary_model_label" translatable="false">Primary rain model</string>
+    <string name="personal_alerts_secondary_model_label" translatable="false">Secondary rain model</string>
+    <string name="personal_alerts_secondary_model_none" translatable="false">None (Single model)</string>
+    <string name="personal_alerts_dual_mode_title" translatable="false">Dual-model trigger mode</string>
+    <string name="personal_alerts_dual_mode_either" translatable="false">Either model warns (Safer)</string>
+    <string name="personal_alerts_dual_mode_either_desc" translatable="false">Fires if either model crosses threshold and displays both models\' peaks so you see agreement immediately.</string>
+    <string name="personal_alerts_dual_mode_both" translatable="false">Both models agree (High confidence)</string>
+    <string name="personal_alerts_dual_mode_both_desc" translatable="false">Fires only when both models predict rain above threshold within the next 12 hours.</string>
+    <string name="personal_alerts_min_guard_title" translatable="false">Minimum rainfall guard</string>
+    <string name="personal_alerts_min_guard_explain" translatable="false">Blocks high rain %% on trace drizzle (e.g. 0.1 mm) unless you allow trace-rain alerts.</string>
+    <string name="personal_alerts_min_guard_off" translatable="false">Allow trace</string>
+    <string name="personal_alerts_compact_summary_title" translatable="false">Compact Today &amp; Tomorrow summary</string>
+    <string name="personal_alerts_compact_summary_summary" translatable="false">Optional Google-style daily summary notification with high/low temps and rain timing (every 12h)</string>
+
+    <!-- Precipitation Section Source Tags & AQI Consistency -->
+    <string name="personal_precip_section_hourly_rain" translatable="false">Hourly rain</string>
+    <string name="personal_source_tag_fallback_open_meteo" translatable="false">Open-Meteo Fallback</string>
+    <string name="personal_live_aqi_forecast_now_label" translatable="false">Forecast (Now · %1$s)</string>
+    <string name="personal_live_aqi_now_header" translatable="false">Now · %1$s</string>
 </resources>

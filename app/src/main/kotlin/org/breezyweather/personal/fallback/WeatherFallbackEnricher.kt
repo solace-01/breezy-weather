@@ -66,7 +66,8 @@ class WeatherFallbackEnricher internal constructor(
             return ensureAirTemperatureFallbackFromFeelsLike(wrapper)
         }
 
-        val missing = detectMissingMetrics(wrapper)
+        val nowEpochMs = System.currentTimeMillis()
+        val missing = detectMissingMetrics(wrapper, nowEpochMs)
         if (missing.isEmpty()) {
             if (freshForecastFetched) {
                 store.clearFallback(location.formattedId)
@@ -194,7 +195,10 @@ class WeatherFallbackEnricher internal constructor(
             }
         }
 
-        fun detectMissingMetrics(wrapper: WeatherWrapper): Set<FallbackMetric> {
+        fun detectMissingMetrics(
+            wrapper: WeatherWrapper,
+            nowEpochMs: Long = System.currentTimeMillis(),
+        ): Set<FallbackMetric> {
             val hourly = wrapper.hourlyForecast.orEmpty()
             val daily = wrapper.dailyForecast.orEmpty()
             val current = wrapper.current
@@ -202,57 +206,85 @@ class WeatherFallbackEnricher internal constructor(
                 return emptySet()
             }
 
+            val currentHourStartMs = Math.floorDiv(nowEpochMs, 3_600_000L) * 3_600_000L
+            val futureHourly = hourly.filter { it.date.time >= currentHourStartMs }
+
+            fun <T> lacksMetric(
+                hourlySelector: (HourlyWrapper) -> T?,
+                hasDailyOrCurrent: Boolean,
+            ): Boolean {
+                // If primary returned future forecast hours, treat metric as present as long as
+                // primary genuinely provides future data (1-2 null past/midnight hours must NOT
+                // trigger a false "lacks Air temp" fallback badge).
+                if (futureHourly.isNotEmpty()) {
+                    return futureHourly.none { hourlySelector(it) != null } && !hasDailyOrCurrent
+                }
+                return hourly.none { hourlySelector(it) != null } && !hasDailyOrCurrent
+            }
+
             return buildSet {
-                if (hourly.none { it.temperature?.temperature != null } &&
-                    daily.none {
-                        it.day?.temperature?.temperature != null ||
-                            it.night?.temperature?.temperature != null
-                    } &&
-                    current?.temperature?.temperature == null
+                if (lacksMetric(
+                        hourlySelector = { it.temperature?.temperature },
+                        hasDailyOrCurrent = daily.any {
+                            it.day?.temperature?.temperature != null ||
+                                it.night?.temperature?.temperature != null
+                        } || current?.temperature?.temperature != null
+                    )
                 ) {
                     add(FallbackMetric.AIR_TEMPERATURE)
                 }
-                if (hourly.none { it.uV?.index != null } &&
-                    daily.none { it.uV?.index != null } &&
-                    current?.uV?.index == null
+                if (lacksMetric(
+                        hourlySelector = { it.uV?.index },
+                        hasDailyOrCurrent = daily.any { it.uV?.index != null } || current?.uV?.index != null
+                    )
                 ) {
                     add(FallbackMetric.UV_INDEX)
                 }
-                if (hourly.none { it.pressure != null } &&
-                    daily.none { it.pressure?.average != null } &&
-                    current?.pressure == null
+                if (lacksMetric(
+                        hourlySelector = { it.pressure },
+                        hasDailyOrCurrent = daily.any { it.pressure?.average != null } || current?.pressure != null
+                    )
                 ) {
                     add(FallbackMetric.PRESSURE)
                 }
-                if (hourly.none { it.precipitationProbability?.total != null } &&
-                    daily.none {
-                        it.day?.precipitationProbability?.total != null ||
-                            it.night?.precipitationProbability?.total != null
-                    }
+                if (lacksMetric(
+                        hourlySelector = { it.precipitationProbability?.total },
+                        hasDailyOrCurrent = daily.any {
+                            it.day?.precipitationProbability?.total != null ||
+                                it.night?.precipitationProbability?.total != null
+                        }
+                    )
                 ) {
                     add(FallbackMetric.PRECIPITATION_PROBABILITY)
                 }
-                if (hourly.none { it.relativeHumidity != null } &&
-                    daily.none { it.relativeHumidity?.average != null } &&
-                    current?.relativeHumidity == null
+                if (lacksMetric(
+                        hourlySelector = { it.relativeHumidity },
+                        hasDailyOrCurrent = daily.any { it.relativeHumidity?.average != null } ||
+                            current?.relativeHumidity != null
+                    )
                 ) {
                     add(FallbackMetric.HUMIDITY)
                 }
-                if (hourly.none { it.dewPoint != null } &&
-                    daily.none { it.dewPoint?.average != null } &&
-                    current?.dewPoint == null
+                if (lacksMetric(
+                        hourlySelector = { it.dewPoint },
+                        hasDailyOrCurrent = daily.any { it.dewPoint?.average != null } || current?.dewPoint != null
+                    )
                 ) {
                     add(FallbackMetric.DEW_POINT)
                 }
-                if (hourly.none { it.cloudCover != null } &&
-                    daily.none { it.cloudCover?.average != null } &&
-                    current?.cloudCover == null
+                if (lacksMetric(
+                        hourlySelector = { it.cloudCover },
+                        hasDailyOrCurrent = daily.any { it.cloudCover?.average != null } ||
+                            current?.cloudCover != null
+                    )
                 ) {
                     add(FallbackMetric.CLOUD_COVER)
                 }
-                if (hourly.none { it.visibility != null } &&
-                    daily.none { it.visibility?.average != null } &&
-                    current?.visibility == null
+                if (lacksMetric(
+                        hourlySelector = { it.visibility },
+                        hasDailyOrCurrent = daily.any { it.visibility?.average != null } ||
+                            current?.visibility != null
+                    )
                 ) {
                     add(FallbackMetric.VISIBILITY)
                 }

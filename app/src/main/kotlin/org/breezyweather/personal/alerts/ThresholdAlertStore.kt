@@ -111,6 +111,22 @@ class ThresholdAlertStore internal constructor(
         }
     }
 
+    fun getLastDailySummaryEpochMs(locationId: String): Long {
+        synchronized(lock) {
+            return runCatching { preferences.getLong(dailySummaryKey(locationId), 0L) }.getOrDefault(0L)
+        }
+    }
+
+    fun saveLastDailySummaryEpochMs(locationId: String, timestampEpochMs: Long) {
+        synchronized(lock) {
+            preferences.edit()
+                .putLong(dailySummaryKey(locationId), timestampEpochMs)
+                .apply()
+        }
+    }
+
+    private fun dailySummaryKey(locationId: String): String = "daily_summary_ts_$locationId"
+
     private fun readConfigsLocked(): Map<String, LocationAlertConfig> {
         val raw = runCatching { preferences.getString(KEY_CONFIGS_JSON, null) }.getOrNull()
             ?: return emptyMap()

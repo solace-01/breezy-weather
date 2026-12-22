@@ -68,6 +68,7 @@ import org.breezyweather.common.extensions.windowHeightInDp
 import org.breezyweather.domain.settings.SettingsManager
 // --- PERSONAL FORK HOOKUP ---
 import org.breezyweather.personal.ui.common.rememberCachedCartesianValueFormatter
+import org.breezyweather.personal.ui.common.rememberXSnappedMarkerVisibilityListener
 // --- END PERSONAL FORK HOOKUP ---
 import org.breezyweather.ui.theme.ThemeManager
 import java.util.Calendar
@@ -103,16 +104,24 @@ fun BreezyBarChart(
 
     val isTrendHorizontalLinesEnabled = SettingsManager.getInstance(context).isTrendHorizontalLinesEnabled
 
-    val startingDate = remember(theDay) {
+    val startingDate = remember(theDay, location.timeZone) {
         theDay.toTimezoneSpecificHour(location.timeZone, 0)
     }
-    val cartesianLayerRangeProvider = CartesianLayerRangeProvider.fixed(
-        minX = startingDate.time.toDouble(),
-        maxX = theDay.toCalendarWithTimeZone(location.timeZone).apply {
+    // --- PERSONAL FORK HOOKUP ---
+    val endingDate = remember(theDay, location.timeZone) {
+        theDay.toCalendarWithTimeZone(location.timeZone).apply {
             add(Calendar.DAY_OF_MONTH, 1)
-        }.time.toTimezoneSpecificHour(location.timeZone, 0).time.toDouble(),
-        maxY = maxY
-    )
+        }.time.toTimezoneSpecificHour(location.timeZone, 0)
+    }
+    val cartesianLayerRangeProvider = remember(startingDate, endingDate, maxY) {
+        CartesianLayerRangeProvider.fixed(
+            minX = startingDate.time.toDouble(),
+            maxX = endingDate.time.toDouble(),
+            maxY = maxY
+        )
+    }
+    val dedupedMarkerListener = rememberXSnappedMarkerVisibilityListener(markerVisibilityListener)
+    // --- END PERSONAL FORK HOOKUP ---
 
     val lineColor = Color(context.getThemeColor(com.google.android.material.R.attr.colorOutline))
     val labelColor = colorResource(
@@ -211,7 +220,7 @@ fun BreezyBarChart(
                 emptyList()
             },
             marker = marker,
-            markerVisibilityListener = markerVisibilityListener,
+            markerVisibilityListener = dedupedMarkerListener,
             markerController = CartesianMarkerController.rememberShowOnPress(consumeMoveEvents = true)
         ),
         modelProducer = modelProducer,

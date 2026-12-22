@@ -78,6 +78,7 @@ import org.breezyweather.ui.details.components.DetailsSectionHeader
 import org.breezyweather.ui.settings.activities.SettingsActivity
 import org.breezyweather.ui.settings.compose.SettingsScreenRouter
 import org.breezyweather.unit.formatting.format
+import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
@@ -92,6 +93,7 @@ private data class ForecastAqiSummary(
     val levelName: String?,
     val pm25UgM3: Double?,
     val dominantDriverLabel: String? = null,
+    val matchedHourLabel: String? = null,
 )
 
 @Composable
@@ -124,6 +126,7 @@ fun LiveAqiComparisonSection(
     location: Location,
     hourlyList: ImmutableList<Hourly>,
     defaultAirQuality: AirQuality?,
+    defaultCurrentValue: Pair<Date, AirQuality>? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -151,20 +154,25 @@ fun LiveAqiComparisonSection(
     val forecastSummary = remember(
         hourlyList,
         defaultAirQuality,
+        defaultCurrentValue,
         location.airQualitySource,
         location.forecastSource,
+        location.timeZone,
         entryPoint
     ) {
         val activeId = location.airQualitySource?.takeIf { it.isNotBlank() } ?: location.forecastSource
         val sourceName = entryPoint.sourceManager().getSource(activeId)?.name ?: activeId
-        val nowMs = System.currentTimeMillis()
-        val nearestForecast = hourlyList
-            .asSequence()
-            .filter { it.airQuality?.isValid == true }
-            .minByOrNull { abs(it.date.time - nowMs) }
-            ?.takeIf { abs(it.date.time - nowMs) <= FORECAST_HOUR_TOLERANCE_MS }
-            ?.airQuality
-            ?: defaultAirQuality?.takeIf { it.isValid }
+        val resolved = resolveCurrentHourAirQuality(
+            hourlyList = hourlyList,
+            defaultValue = defaultCurrentValue,
+            dailyAirQuality = defaultAirQuality,
+            isToday = true,
+            toleranceMs = FORECAST_HOUR_TOLERANCE_MS
+        )
+        val nearestForecast = resolved?.airQuality
+        val matchedHourLabel = resolved?.timestampEpochMs?.let { ts ->
+            ts.toDate().getFormattedTime(location, context, context.is12Hour)
+        }
         val aqi = nearestForecast?.getIndex()
         val driverPollutant = nearestForecast?.let { aq ->
             listOf(
@@ -194,7 +202,8 @@ fun LiveAqiComparisonSection(
             colorArgb = nearestForecast?.getColor(context)?.takeIf { aqi != null },
             levelName = nearestForecast?.getName(context),
             pm25UgM3 = nearestForecast?.getConcentration(PollutantIndex.PM25),
-            dominantDriverLabel = dominantDriverLabel
+            dominantDriverLabel = dominantDriverLabel,
+            matchedHourLabel = matchedHourLabel
         )
     }
 
@@ -446,7 +455,11 @@ private fun ComparisonHeaderRow(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
-                text = stringResource(R.string.personal_live_aqi_forecast_label),
+                text = if (!forecastSummary.matchedHourLabel.isNullOrBlank()) {
+                    stringResource(R.string.personal_live_aqi_forecast_now_label, forecastSummary.matchedHourLabel)
+                } else {
+                    stringResource(R.string.personal_live_aqi_forecast_label)
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

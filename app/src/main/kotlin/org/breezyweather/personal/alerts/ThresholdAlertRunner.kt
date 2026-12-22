@@ -4,18 +4,27 @@ import android.content.Context
 import breezyweather.data.location.LocationRepository
 import breezyweather.data.weather.WeatherRepository
 import breezyweather.domain.location.model.Location
+import breezyweather.domain.weather.model.Weather
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import org.breezyweather.domain.location.model.getPlace
 import org.breezyweather.personal.aqi.LiveAqiRepository
+import org.breezyweather.personal.fallback.FallbackMetric
+import org.breezyweather.personal.fallback.WeatherFallbackStore
+import org.breezyweather.personal.ui.compare.ModelCompareRepository
+import org.breezyweather.personal.ui.compare.ModelFetchStatus
 import org.breezyweather.sources.SourceManager
+import org.breezyweather.sources.personal.googleweather.GoogleMetNetService
 import org.breezyweather.sources.personal.panahon.PanahonAtmoService
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
  * Bridges Breezy Weather's WorkManager refresh pipeline with the pure-JVM 12-hour
- * threshold alert evaluator, live nearby AQI fallback, and notification delivery.
+ * threshold alert evaluator, dual-model precipitation fetching, truthful fallback source
+ * tracking, live nearby AQI fallback, and Google-style notification delivery.
  */
 @Singleton
 class ThresholdAlertRunner @Inject constructor(
@@ -25,6 +34,8 @@ class ThresholdAlertRunner @Inject constructor(
     private val liveAqiRepository: LiveAqiRepository,
     private val locationRepository: LocationRepository,
     private val weatherRepository: WeatherRepository,
+    private val modelCompareRepository: ModelCompareRepository? = null,
+    private val weatherFallbackStore: WeatherFallbackStore? = null,
 ) {
     /**
      * Ensures secondary locations that have 12-hour threshold alerts enabled are refreshed
@@ -67,12 +78,16 @@ class ThresholdAlertRunner @Inject constructor(
         var suppressedCount = 0
 
         for ((location, config) in enabledPairs) {
-
+            val weather = location.weather
+                ?: weatherRepository.getWeatherByLocationId(location.formattedId)
+                ?: continue
             val input = buildEvaluationInput(
                 location = location,
+                weather = weather,
+                config = config,
                 includeLiveAqi = config.aqiEnabled && config.includeLiveNearbyAqi,
                 nowEpochMs = nowEpochMs
-            ) ?: continue
+            )
 
             checkedLocations++
             val triggers = ThresholdAlertEvaluator.evaluate(input, config) { metric ->
@@ -99,6 +114,15 @@ class ThresholdAlertRunner @Inject constructor(
                     )
                 }
             }
+
+            if (config.compactDailySummaryEnabled) {
+                val lastSummaryTs = store.getLastDailySummaryEpochMs(location.formattedId)
+                if (nowEpochMs - lastSummaryTs >= COMPACT_DAILY_SUMMARY_INTERVAL_MS) {
+                    if (ThresholdAlertNotifier.notifyCompactDailySummary(context, location, weather, nowEpochMs)) {
+                        store.saveLastDailySummaryEpochMs(location.formattedId, nowEpochMs)
+                    }
+                }
+            }
         }
 
         if (checkedLocations > 0) {
@@ -116,12 +140,17 @@ class ThresholdAlertRunner @Inject constructor(
         includeLiveAqi: Boolean = true,
         nowEpochMs: Long = System.currentTimeMillis(),
     ): Next12hPeakSnapshot {
-        val input = buildEvaluationInput(
-            location = location,
-            includeLiveAqi = includeLiveAqi,
-            nowEpochMs = nowEpochMs
-        )
-        return if (input != null) {
+        val config = store.getConfig(location.formattedId)
+        val weather = location.weather
+            ?: weatherRepository.getWeatherByLocationId(location.formattedId)
+        return if (weather != null) {
+            val input = buildEvaluationInput(
+                location = location,
+                weather = weather,
+                config = config,
+                includeLiveAqi = includeLiveAqi,
+                nowEpochMs = nowEpochMs
+            )
             ThresholdAlertEvaluator.computeNext12hPeaks(input)
         } else {
             Next12hPeakSnapshot(
@@ -137,12 +166,9 @@ class ThresholdAlertRunner @Inject constructor(
         nowEpochMs: Long = System.currentTimeMillis(),
     ): LiveAlertCheckResult {
         val config = store.getConfig(location.formattedId)
-        val input = buildEvaluationInput(
-            location = location,
-            includeLiveAqi = config.aqiEnabled && config.includeLiveNearbyAqi,
-            nowEpochMs = nowEpochMs
-        )
-        if (input == null) {
+        val weather = location.weather
+            ?: weatherRepository.getWeatherByLocationId(location.formattedId)
+        if (weather == null) {
             val emptyPeaks = Next12hPeakSnapshot(
                 forecastModelName = resolveSourceDisplayName(location.forecastSource),
                 aqiModelName = resolveAqiSourceDisplayName(location),
@@ -159,6 +185,13 @@ class ThresholdAlertRunner @Inject constructor(
             )
         }
 
+        val input = buildEvaluationInput(
+            location = location,
+            weather = weather,
+            config = config,
+            includeLiveAqi = config.aqiEnabled && config.includeLiveNearbyAqi,
+            nowEpochMs = nowEpochMs
+        )
         val peaks = ThresholdAlertEvaluator.computeNext12hPeaks(input)
         if (!ThresholdAlertNotifier.hasNotificationPermission(context)) {
             val summary = "Notification permission needed to post alerts"
@@ -203,32 +236,116 @@ class ThresholdAlertRunner @Inject constructor(
         )
     }
 
+    fun getSelectableRainModels(location: Location): List<RainModelOption> {
+        val repo = modelCompareRepository
+        if (repo != null) {
+            val compareOptions = repo.getAvailableModels(location)
+                .filter { it.supportsForecast && it.isConfigured }
+            if (compareOptions.isNotEmpty()) {
+                return compareOptions.map { opt ->
+                    val displayName = resolveRainModelDisplayName(opt.compareId, opt.displayName)
+                    RainModelOption(
+                        modelId = opt.compareId,
+                        displayName = displayName,
+                        shortName = ThresholdAlertEvaluator.shortModelLabel(displayName),
+                        isConfigured = opt.isConfigured
+                    )
+                }
+            }
+        }
+        val activeName = resolveSourceDisplayName(location.forecastSource)
+        return listOf(
+            RainModelOption(
+                modelId = location.forecastSource,
+                displayName = activeName,
+                shortName = ThresholdAlertEvaluator.shortModelLabel(activeName),
+                isConfigured = true
+            )
+        )
+    }
+
     private suspend fun buildEvaluationInput(
         location: Location,
+        weather: Weather,
+        config: LocationAlertConfig,
         includeLiveAqi: Boolean,
         nowEpochMs: Long,
-    ): ThresholdEvaluationInput? {
-        val weather = location.weather
-            ?: weatherRepository.getWeatherByLocationId(location.formattedId)
-            ?: return null
+    ): ThresholdEvaluationInput = coroutineScope {
         val forecastModelName = resolveSourceDisplayName(location.forecastSource)
         val aqiModelName = resolveAqiSourceDisplayName(location)
-
-        val liveStation = if (includeLiveAqi && location.isUsable) {
-            withTimeoutOrNull(LIVE_AQI_TIMEOUT_MS) {
-                runCatching {
-                    liveAqiRepository.getLiveAqi(
-                        latitude = location.latitude,
-                        longitude = location.longitude,
-                        forceRefresh = false
-                    ).nearestStation
-                }.getOrNull()
-            }
+        val fallbackMetrics = weatherFallbackStore?.getFallbackMetrics(
+            locationId = location.formattedId,
+            forecastSourceId = location.forecastSource
+        ).orEmpty()
+        val rainProbFallbackName = if (FallbackMetric.PRECIPITATION_PROBABILITY in fallbackMetrics) {
+            OPEN_METEO_FALLBACK_LABEL
+        } else {
+            null
+        }
+        val uvFallbackName = if (FallbackMetric.UV_INDEX in fallbackMetrics) {
+            OPEN_METEO_FALLBACK_LABEL
         } else {
             null
         }
 
-        return ThresholdEvaluationInput(
+        val cachedHourlyPoints = weather.hourlyForecast.map { hourly ->
+            HourlyAlertPoint(
+                timestampEpochMs = hourly.date.time,
+                precipitationProbPct = hourly.precipitationProbability?.total?.inPercent,
+                precipitationIntensityMmH = hourly.precipitation?.total?.inMillimeters,
+                uvIndex = hourly.uV?.index,
+                usAqi = hourly.airQuality?.let { UsAqiCalculator.computeUsAqi(it) },
+                weatherCode = hourly.weatherCode
+            )
+        }
+
+        val liveAqiDeferred = async {
+            if (includeLiveAqi && location.isUsable) {
+                withTimeoutOrNull(LIVE_AQI_TIMEOUT_MS) {
+                    runCatching {
+                        liveAqiRepository.getLiveAqi(
+                            latitude = location.latitude,
+                            longitude = location.longitude,
+                            forceRefresh = false
+                        ).nearestStation
+                    }.getOrNull()
+                }
+            } else {
+                null
+            }
+        }
+
+        val primaryId = config.rainPrimaryModelId.ifBlank { location.forecastSource }
+        val secondaryId = config.rainSecondaryModelId
+            .takeIf { it.isNotBlank() && it != LocationAlertConfig.RAIN_MODEL_NONE && it != primaryId }
+
+        val primaryRainDeferred = async {
+            resolveRainSeriesForModel(
+                location = location,
+                modelId = primaryId,
+                cachedHourlyPoints = cachedHourlyPoints,
+                cachedForecastModelName = forecastModelName,
+                cachedRainProbFallbackName = rainProbFallbackName
+            )
+        }
+
+        val secondaryRainDeferred = async {
+            secondaryId?.let { secId ->
+                resolveRainSeriesForModel(
+                    location = location,
+                    modelId = secId,
+                    cachedHourlyPoints = cachedHourlyPoints,
+                    cachedForecastModelName = forecastModelName,
+                    cachedRainProbFallbackName = rainProbFallbackName
+                )
+            }
+        }
+
+        val liveStation = liveAqiDeferred.await()
+        val primaryRainSeries = primaryRainDeferred.await()
+        val secondaryRainSeries = secondaryRainDeferred.await()
+
+        ThresholdEvaluationInput(
             locationId = location.formattedId,
             locationName = location.getPlace(context),
             forecastModelName = forecastModelName,
@@ -239,16 +356,101 @@ class ThresholdAlertRunner @Inject constructor(
             currentUsAqi = weather.current?.airQuality?.let { UsAqiCalculator.computeUsAqi(it) },
             liveNearbyUsAqi = liveStation?.let { UsAqiCalculator.fromLiveStation(it) },
             liveNearbyStationName = liveStation?.stationName,
-            hourlyPoints = weather.hourlyForecast.map { hourly ->
-                HourlyAlertPoint(
-                    timestampEpochMs = hourly.date.time,
-                    precipitationProbPct = hourly.precipitationProbability?.total?.inPercent,
-                    precipitationIntensityMmH = hourly.precipitation?.total?.inMillimeters,
-                    uvIndex = hourly.uV?.index,
-                    usAqi = hourly.airQuality?.let { UsAqiCalculator.computeUsAqi(it) }
+            hourlyPoints = cachedHourlyPoints,
+            rainPrimarySeries = primaryRainSeries,
+            rainSecondarySeries = secondaryRainSeries,
+            rainProbFallbackSourceName = rainProbFallbackName,
+            uvFallbackSourceName = uvFallbackName
+        )
+    }
+
+    private suspend fun resolveRainSeriesForModel(
+        location: Location,
+        modelId: String,
+        cachedHourlyPoints: List<HourlyAlertPoint>,
+        cachedForecastModelName: String,
+        cachedRainProbFallbackName: String?,
+    ): RainModelSeries {
+        if (modelId == location.forecastSource) {
+            return RainModelSeries(
+                modelId = modelId,
+                modelName = cachedForecastModelName,
+                shortName = ThresholdAlertEvaluator.shortModelLabel(cachedForecastModelName),
+                hourlyPoints = cachedHourlyPoints,
+                probSourceName = cachedRainProbFallbackName,
+                fetchFailed = false
+            )
+        }
+
+        val repo = modelCompareRepository
+        if (repo == null) {
+            val fallbackName = resolveRainModelDisplayName(modelId, resolveSourceDisplayName(modelId))
+            return RainModelSeries(
+                modelId = modelId,
+                modelName = fallbackName,
+                shortName = ThresholdAlertEvaluator.shortModelLabel(fallbackName),
+                hourlyPoints = emptyList(),
+                fetchFailed = true
+            )
+        }
+
+        val option = repo.getAvailableModels(location).firstOrNull { it.compareId == modelId }
+        if (option == null) {
+            val fallbackName = resolveRainModelDisplayName(modelId, resolveSourceDisplayName(modelId))
+            return RainModelSeries(
+                modelId = modelId,
+                modelName = fallbackName,
+                shortName = ThresholdAlertEvaluator.shortModelLabel(fallbackName),
+                hourlyPoints = emptyList(),
+                fetchFailed = true
+            )
+        }
+
+        val displayName = resolveRainModelDisplayName(option.compareId, option.displayName)
+        val shortName = ThresholdAlertEvaluator.shortModelLabel(displayName)
+        val status = withTimeoutOrNull(DUAL_MODEL_FETCH_TIMEOUT_MS) {
+            repo.fetchModel(location, option, forceRefresh = false)
+        }
+        return when (status) {
+            is ModelFetchStatus.Loaded -> {
+                val points = status.forecast.points.map { raw ->
+                    HourlyAlertPoint(
+                        timestampEpochMs = raw.timestampEpochMs,
+                        precipitationProbPct = raw.precipitationProbPct,
+                        precipitationIntensityMmH = raw.precipitationMm
+                    )
+                }
+                RainModelSeries(
+                    modelId = option.compareId,
+                    modelName = displayName,
+                    shortName = shortName,
+                    hourlyPoints = points,
+                    probSourceName = null,
+                    fetchFailed = points.isEmpty()
                 )
             }
-        )
+            else -> RainModelSeries(
+                modelId = option.compareId,
+                modelName = displayName,
+                shortName = shortName,
+                hourlyPoints = emptyList(),
+                fetchFailed = true
+            )
+        }
+    }
+
+    fun resolveRainModelDisplayName(modelId: String, fallbackName: String? = null): String {
+        if (modelId == LocationAlertConfig.RAIN_MODEL_NONE) return "None (Single model)"
+        if (modelId == ModelCompareRepository.ECMWF_VIRTUAL_COMPARE_ID) return "ECMWF IFS (Open-Meteo)"
+        return when (val src = sourceManager.getSource(modelId)) {
+            is PanahonAtmoService -> src.getActiveModelDisplayName()
+            is GoogleMetNetService -> if (src.isUsingKeylessFallback()) {
+                "Open-Meteo 15m (MetNet keyless)"
+            } else {
+                "Google MetNet Global"
+            }
+            else -> fallbackName?.takeIf { it.isNotBlank() } ?: src?.name ?: modelId
+        }
     }
 
     fun resolveSourceDisplayName(sourceId: String): String {
@@ -265,5 +467,8 @@ class ThresholdAlertRunner @Inject constructor(
 
     companion object {
         private const val LIVE_AQI_TIMEOUT_MS = 8_000L
+        private const val DUAL_MODEL_FETCH_TIMEOUT_MS = 12_000L
+        private const val COMPACT_DAILY_SUMMARY_INTERVAL_MS = 12L * 3_600_000L
+        const val OPEN_METEO_FALLBACK_LABEL = "Open-Meteo (Fallback)"
     }
 }

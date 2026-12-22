@@ -240,7 +240,9 @@ fun DetailsAirQuality(
         // --- PERSONAL FORK HOOKUP ---
         if (daily.isToday(location)) {
             item(key = "live_aqi_spacer") { Spacer(modifier = Modifier.height(dimensionResource(R.dimen.normal_margin))) }
-            item(key = "live_aqi_comparison") { LiveAqiComparisonSection(location, hourlyList, selectedAirQuality) }
+            item(key = "live_aqi_comparison") {
+                LiveAqiComparisonSection(location, hourlyList, selectedAirQuality, defaultValue)
+            }
         }
         // --- END PERSONAL FORK HOOKUP ---
         selectedPollutant?.let { pollutant ->

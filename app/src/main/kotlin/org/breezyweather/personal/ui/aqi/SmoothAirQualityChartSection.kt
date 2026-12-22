@@ -6,9 +6,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -85,10 +89,14 @@ import org.breezyweather.domain.weather.model.getColor
 import org.breezyweather.domain.weather.model.getConcentration
 import org.breezyweather.domain.weather.model.getIndex
 import org.breezyweather.domain.weather.model.getName
+import org.breezyweather.domain.weather.model.isToday
 import org.breezyweather.personal.ui.common.ChartScrubHolder
 import org.breezyweather.personal.ui.common.rememberCachedCartesianValueFormatter
+import org.breezyweather.personal.ui.common.rememberCachedColorScaleAreaFill
+import org.breezyweather.personal.ui.common.rememberCachedColorScaleLineFill
 import org.breezyweather.personal.ui.common.rememberChartScrubHolder
 import org.breezyweather.personal.ui.common.rememberIndexedMarkerListener
+import kotlin.math.abs
 import org.breezyweather.ui.common.charts.compose.SpecificVerticalAxisItemPlacer
 import org.breezyweather.ui.common.charts.compose.TimeHorizontalAxisItemPlacer
 import org.breezyweather.ui.common.charts.compose.TimeTopAxisItemPlacer
@@ -226,6 +234,64 @@ object AqiChartSeriesBuilder {
     }
 }
 
+@Immutable
+data class ResolvedCurrentHourAirQuality(
+    val airQuality: AirQuality,
+    val timestampEpochMs: Long?,
+    val isCurrentHourMatch: Boolean,
+)
+
+/**
+ * Shared pure-JVM selector used by BOTH the Air Quality page headline and the
+ * `Actual vs. Forecast` comparison card so they always reference the exact same hour
+ * for Today (avoiding conflicting daily-average vs. current-hour numbers).
+ */
+internal fun resolveCurrentHourAirQuality(
+    hourlyList: List<Hourly>,
+    defaultValue: Pair<Date, AirQuality>?,
+    dailyAirQuality: AirQuality?,
+    isToday: Boolean,
+    nowMs: Long = System.currentTimeMillis(),
+    toleranceMs: Long = 90L * 60_000L,
+): ResolvedCurrentHourAirQuality? {
+    if (isToday) {
+        val nearestHourly = hourlyList
+            .asSequence()
+            .filter { it.airQuality?.isValid == true }
+            .minByOrNull { abs(it.date.time - nowMs) }
+            ?.takeIf { abs(it.date.time - nowMs) <= toleranceMs }
+        if (nearestHourly?.airQuality != null) {
+            return ResolvedCurrentHourAirQuality(
+                airQuality = nearestHourly.airQuality!!,
+                timestampEpochMs = nearestHourly.date.time,
+                isCurrentHourMatch = true
+            )
+        }
+        if (defaultValue?.second?.isValid == true) {
+            return ResolvedCurrentHourAirQuality(
+                airQuality = defaultValue.second,
+                timestampEpochMs = defaultValue.first.time,
+                isCurrentHourMatch = true
+            )
+        }
+    }
+    if (dailyAirQuality?.isValid == true) {
+        return ResolvedCurrentHourAirQuality(
+            airQuality = dailyAirQuality,
+            timestampEpochMs = null,
+            isCurrentHourMatch = false
+        )
+    }
+    if (defaultValue?.second?.isValid == true) {
+        return ResolvedCurrentHourAirQuality(
+            airQuality = defaultValue.second,
+            timestampEpochMs = defaultValue.first.time,
+            isCurrentHourMatch = false
+        )
+    }
+    return null
+}
+
 @Composable
 fun SmoothAirQualityHeaderAndChart(
     location: Location,
@@ -267,6 +333,7 @@ fun SmoothAirQualityHeaderAndChart(
     Column(modifier = modifier.fillMaxWidth()) {
         SmoothAirQualityReadoutHeader(
             location = location,
+            hourlyList = hourlyList,
             daily = daily,
             selectedPollutant = selectedPollutant,
             defaultValue = defaultValue,
@@ -291,6 +358,7 @@ fun SmoothAirQualityHeaderAndChart(
 @Composable
 private fun SmoothAirQualityReadoutHeader(
     location: Location,
+    hourlyList: ImmutableList<Hourly>,
     daily: Daily,
     selectedPollutant: PollutantIndex?,
     defaultValue: Pair<Date, AirQuality>?,
@@ -315,17 +383,31 @@ private fun SmoothAirQualityReadoutHeader(
             precomputedLevelName = activeSeries.levelNames.getOrNull(activeIdx)?.takeIf { it.isNotEmpty() },
             precomputedColorArgb = activeSeries.colorArgbs.getOrNull(activeIdx)
         )
-    } else if (daily.airQuality?.isValid == true) {
-        SmoothAirQualityItem(
-            header = stringResource(R.string.air_quality_average),
-            selectedPollutant = selectedPollutant,
-            airQuality = daily.airQuality
-        )
     } else {
+        val isToday = remember(daily, location) { daily.isToday(location) }
+        val resolved = remember(hourlyList, defaultValue, daily.airQuality, isToday) {
+            resolveCurrentHourAirQuality(
+                hourlyList = hourlyList,
+                defaultValue = defaultValue,
+                dailyAirQuality = daily.airQuality,
+                isToday = isToday
+            )
+        }
+        val headerLabel = when {
+            resolved != null && resolved.isCurrentHourMatch && resolved.timestampEpochMs != null -> {
+                val timeText = Date(resolved.timestampEpochMs).getFormattedTime(location, context, context.is12Hour)
+                stringResource(R.string.personal_live_aqi_now_header, timeText)
+            }
+            resolved != null && !resolved.isCurrentHourMatch && resolved.timestampEpochMs == null ->
+                stringResource(R.string.air_quality_average)
+            resolved?.timestampEpochMs != null ->
+                Date(resolved.timestampEpochMs).getFormattedTime(location, context, context.is12Hour)
+            else -> ""
+        }
         SmoothAirQualityItem(
-            header = defaultValue?.first?.getFormattedTime(location, context, context.is12Hour),
+            header = headerLabel,
             selectedPollutant = selectedPollutant,
-            airQuality = defaultValue?.second
+            airQuality = resolved?.airQuality
         )
     }
 }
@@ -393,7 +475,9 @@ private fun SmoothAirQualityItem(
     Row(
         horizontalArrangement = Arrangement.spacedBy(dimensionResource(R.dimen.small_margin)),
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
     ) {
         Icon(
             modifier = Modifier.size(dimensionResource(R.dimen.material_icon_size)),
@@ -401,14 +485,24 @@ private fun SmoothAirQualityItem(
             contentDescription = null,
             tint = dotColor
         )
-        Column {
-            TextFixedHeight(
+        Column(
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Text(
                 text = header ?: "",
-                style = MaterialTheme.typography.labelMedium
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.heightIn(min = 18.dp)
             )
-            TextFixedHeight(
+            Text(
                 text = formattedValueText,
-                style = MaterialTheme.typography.displaySmall
+                style = MaterialTheme.typography.displaySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.heightIn(min = 44.dp)
             )
         }
     }
@@ -526,20 +620,15 @@ private fun SmoothAirQualityVicoChart(
     }
     val axisPosition = if (isRtl) Axis.Position.Vertical.Start else Axis.Position.Vertical.End
 
-    val lineFill = remember(axisPosition, colorScale) {
-        LineCartesianLayer.LineFill.colorScale(axisPosition) {
-            colorScale.entries.forEach { it.value at it.key }
-        }
-    }
-    val areaFill = remember(axisPosition, colorScale) {
-        LineCartesianLayer.AreaFill.colorScale(axisPosition) {
-            colorScale.entries.forEach {
-                Color(
-                    ColorUtils.setAlphaComponent(it.value.toArgb(), (255 * 0.5).roundToInt())
-                ) at it.key
-            }
-        }
-    }
+    val lineFill = rememberCachedColorScaleLineFill(
+        colors = colorScale,
+        verticalAxisPosition = axisPosition
+    )
+    val areaFill = rememberCachedColorScaleAreaFill(
+        colors = colorScale,
+        verticalAxisPosition = axisPosition,
+        alphaFactor = 0.5f
+    )
     val lineStroke = remember { LineCartesianLayer.LineStroke.Continuous(5.dp) }
     val chartLine = LineCartesianLayer.rememberLine(
         fill = lineFill,

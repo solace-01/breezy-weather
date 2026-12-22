@@ -1281,7 +1281,7 @@ private fun metricTitleRes(metric: CompareMetric): Int = when (metric) {
     CompareMetric.AIR_QUALITY -> R.string.personal_compare_metric_aqi
 }
 
-private fun computeChartBounds(
+internal fun computeChartBounds(
     activeSeries: List<AlignedModelSeries>,
     metric: CompareMetric,
     precipSubMode: PrecipSubMode,
@@ -1290,7 +1290,9 @@ private fun computeChartBounds(
     precipitationUnit: PrecipitationUnit,
     speedUnit: SpeedUnit,
 ): Triple<Double, Double, Double> {
-    val allDisplayValues = activeSeries.flatMap { it.hourlyValues.values }
+    val allCanonicalValues = activeSeries.flatMap { it.hourlyValues.values }
+        .filter { it.isFinite() }
+    val allDisplayValues = allCanonicalValues
         .map(convert)
         .filter { it.isFinite() }
     val rawMin = allDisplayValues.minOrNull() ?: 0.0
@@ -1301,11 +1303,20 @@ private fun computeChartBounds(
             if (precipSubMode == PrecipSubMode.PROBABILITY_PCT) {
                 Triple(0.0, 100.0, 20.0)
             } else {
-                val step = precipitationUnit.chartStep.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
-                val minCeiling = breezyweather.domain.weather.model.Precipitation.PRECIPITATION_HOURLY_HEAVY
-                    .millimeters.toDouble(precipitationUnit)
-                val roundedMax = ceil(max(rawMax, minCeiling) / step) * step
-                Triple(0.0, max(roundedMax, step), step)
+                val maxCanonicalMm = allCanonicalValues.maxOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                val rawUpperMm = max(3.0, maxCanonicalMm * 1.3)
+                val stepMm = when {
+                    rawUpperMm <= 5.0 -> 1.0
+                    rawUpperMm <= 12.0 -> 2.0
+                    rawUpperMm <= 30.0 -> 5.0
+                    else -> 10.0
+                }
+                val maxYMm = ceil(rawUpperMm / stepMm) * stepMm
+                val maxInUnit = maxYMm.millimeters.toDouble(precipitationUnit)
+                val stepInUnit = stepMm.millimeters.toDouble(precipitationUnit)
+                    .takeIf { it.isFinite() && it > 0.0 }
+                    ?: (precipitationUnit.chartStep.takeIf { it.isFinite() && it > 0.0 } ?: 1.0)
+                Triple(0.0, max(maxInUnit, stepInUnit), stepInUnit)
             }
         }
         CompareMetric.TEMPERATURE -> {

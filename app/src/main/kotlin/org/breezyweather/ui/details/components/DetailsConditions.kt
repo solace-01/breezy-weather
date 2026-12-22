@@ -99,6 +99,7 @@ import org.breezyweather.common.options.appearance.DetailScreen
 import org.breezyweather.domain.settings.SettingsManager
 // --- PERSONAL FORK HOOKUP ---
 import org.breezyweather.personal.ui.common.ModelIndicatorChip
+import org.breezyweather.personal.ui.common.PrecipitationSectionSourceHeader
 import org.breezyweather.personal.ui.common.ScrubbedHeaderSlot
 import org.breezyweather.personal.ui.common.rememberChartScrubHolder
 import org.breezyweather.personal.ui.common.rememberIndexedMarkerListener
@@ -365,10 +366,13 @@ fun DetailsConditions(
                 DetailsSectionDivider()
             }
             item {
-                Text(
-                    text = stringResource(R.string.precipitation_probability),
-                    style = MaterialTheme.typography.headlineSmall
+                // --- PERSONAL FORK HOOKUP ---
+                PrecipitationSectionSourceHeader(
+                    title = stringResource(R.string.precipitation_probability),
+                    location = location,
+                    isProbabilitySection = true
                 )
+                // --- END PERSONAL FORK HOOKUP ---
             }
             item {
                 Spacer(modifier = Modifier.height(dimensionResource(R.dimen.small_margin)))
@@ -880,9 +884,11 @@ private fun TemperatureChart(
                 }
             }
         },
-        endAxisValueFormatter = { _, value, _ ->
-            value.toTemperature(temperatureUnit)
-                .formatMeasure(context, temperatureUnit, valueWidth = UnitWidth.NARROW, unitWidth = UnitWidth.NARROW)
+        endAxisValueFormatter = remember(temperatureUnit, context) {
+            { _, value, _ ->
+                value.toTemperature(temperatureUnit)
+                    .formatMeasure(context, temperatureUnit, valueWidth = UnitWidth.NARROW, unitWidth = UnitWidth.NARROW)
+            }
         },
         colors = remember {
             persistentListOf(
@@ -907,22 +913,24 @@ private fun TemperatureChart(
                 )
             )
         },
-        trendHorizontalLines = buildMap {
-            normals?.let {
-                it.daytimeTemperature?.let { normal ->
-                    put(
-                        normal.toDouble(temperatureUnit),
-                        context.getString(R.string.temperature_normal_short)
-                    )
+        trendHorizontalLines = remember(normals, temperatureUnit, context) {
+            buildMap {
+                normals?.let {
+                    it.daytimeTemperature?.let { normal ->
+                        put(
+                            normal.toDouble(temperatureUnit),
+                            context.getString(R.string.temperature_normal_short)
+                        )
+                    }
+                    it.nighttimeTemperature?.let { normal ->
+                        put(
+                            normal.toDouble(temperatureUnit),
+                            context.getString(R.string.temperature_normal_short)
+                        )
+                    }
                 }
-                it.nighttimeTemperature?.let { normal ->
-                    put(
-                        normal.toDouble(temperatureUnit),
-                        context.getString(R.string.temperature_normal_short)
-                    )
-                }
-            }
-        }.toImmutableMap(),
+            }.toImmutableMap()
+        },
         minY = minY,
         endAxisItemPlacer = remember { VerticalAxis.ItemPlacer.step({ step }) },
         markerVisibilityListener = markerVisibilityListener

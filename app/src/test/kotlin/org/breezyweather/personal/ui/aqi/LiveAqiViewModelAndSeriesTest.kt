@@ -216,4 +216,45 @@ class LiveAqiViewModelAndSeriesTest {
         coSeries.xValues.shouldContainExactly(t1, t2)
         coSeries.yValues.shouldContainExactly(0.5, 0.8)
     }
+
+    @Test
+    fun `resolveCurrentHourAirQuality picks exact same current hour for Today so headline matches Actual vs Forecast`() {
+        val h18 = 1_797_033_600_000L
+        val h19 = h18 + 3_600_000L
+        val h20 = h18 + 7_200_000L
+        val nowMs = h19 + 15L * 60_000L // 19:15
+
+        val aq18 = AirQuality(pM25 = 18.0.microgramsPerCubicMeter)
+        val aq19 = AirQuality(pM25 = 6.0.microgramsPerCubicMeter)
+        val aqDailyAvg = AirQuality(pM25 = 12.0.microgramsPerCubicMeter)
+
+        val hourly = listOf(
+            Hourly(date = Date(h18), airQuality = aq18),
+            Hourly(date = Date(h19), airQuality = aq19),
+            Hourly(date = Date(h20), airQuality = aq18)
+        )
+
+        val resolvedToday = resolveCurrentHourAirQuality(
+            hourlyList = hourly,
+            defaultValue = null,
+            dailyAirQuality = aqDailyAvg,
+            isToday = true,
+            nowMs = nowMs
+        ).shouldNotBeNull()
+
+        resolvedToday.isCurrentHourMatch shouldBe true
+        resolvedToday.timestampEpochMs shouldBe h19
+        resolvedToday.airQuality shouldBe aq19
+
+        // Non-today tab falls back cleanly to daily average
+        val resolvedFuture = resolveCurrentHourAirQuality(
+            hourlyList = hourly,
+            defaultValue = null,
+            dailyAirQuality = aqDailyAvg,
+            isToday = false,
+            nowMs = nowMs
+        ).shouldNotBeNull()
+        resolvedFuture.isCurrentHourMatch shouldBe false
+        resolvedFuture.airQuality shouldBe aqDailyAvg
+    }
 }

@@ -1,13 +1,16 @@
 package org.breezyweather.personal.alerts
 
+import breezyweather.domain.weather.reference.WeatherCode
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Pure-JVM 12-hour threshold evaluation, cooldown deduplication, severity-jump override,
- * and notification copy formatting.
+ * Pure-JVM 12-hour threshold evaluation (including Dual-Model Precipitation Alerts,
+ * minimum rainfall guard, and truthful source attribution), cooldown deduplication,
+ * severity-jump override, and Google Weather–style notification copy formatting.
  */
 object ThresholdAlertEvaluator {
 
@@ -37,18 +40,33 @@ object ThresholdAlertEvaluator {
         val triggers = mutableListOf<ThresholdAlertTrigger>()
 
         if (config.rainEnabled) {
-            evaluateRain(input, config, inWindowPoints)?.let { raw ->
-                triggers += applyCooldown(raw, input.nowEpochMs, config.cooldownHours, cooldownLookup(ThresholdMetricType.RAIN))
+            evaluateRain(input, config, inWindowPoints, windowStartMs, windowEndMs)?.let { raw ->
+                triggers += applyCooldown(
+                    raw,
+                    input.nowEpochMs,
+                    config.cooldownHours,
+                    cooldownLookup(ThresholdMetricType.RAIN)
+                )
             }
         }
         if (config.uvEnabled) {
             evaluateUv(input, config, inWindowPoints)?.let { raw ->
-                triggers += applyCooldown(raw, input.nowEpochMs, config.cooldownHours, cooldownLookup(ThresholdMetricType.UV))
+                triggers += applyCooldown(
+                    raw,
+                    input.nowEpochMs,
+                    config.cooldownHours,
+                    cooldownLookup(ThresholdMetricType.UV)
+                )
             }
         }
         if (config.aqiEnabled) {
             evaluateAqi(input, config, inWindowPoints)?.let { raw ->
-                triggers += applyCooldown(raw, input.nowEpochMs, config.cooldownHours, cooldownLookup(ThresholdMetricType.AQI))
+                triggers += applyCooldown(
+                    raw,
+                    input.nowEpochMs,
+                    config.cooldownHours,
+                    cooldownLookup(ThresholdMetricType.AQI)
+                )
             }
         }
 
@@ -65,36 +83,253 @@ object ThresholdAlertEvaluator {
         return calendar.timeInMillis
     }
 
-    private fun evaluateRain(
-        input: ThresholdEvaluationInput,
+    private data class SingleRainModelEval(
+        val series: RainModelSeries,
+        val reading: RainModelPeakReading,
+        val matches: List<HourlyAlertPoint>,
+        val peakMatch: HourlyAlertPoint?,
+        val triggeredByIntensity: Boolean,
+        val triggeredByProbOnly: Boolean,
+    )
+
+    private fun evaluateSingleRainSeries(
+        series: RainModelSeries,
         config: LocationAlertConfig,
-        inWindowPoints: List<HourlyAlertPoint>,
-    ): ThresholdAlertTrigger? {
-        val matches = inWindowPoints.filter { point ->
+        windowStartMs: Long,
+        windowEndMs: Long,
+    ): SingleRainModelEval {
+        if (series.fetchFailed) {
+            return SingleRainModelEval(
+                series = series,
+                reading = RainModelPeakReading(
+                    modelId = series.modelId,
+                    modelName = series.modelName,
+                    shortName = series.shortName,
+                    probSourceName = series.probSourceName,
+                    triggered = false,
+                    fetchFailed = true
+                ),
+                matches = emptyList(),
+                peakMatch = null,
+                triggeredByIntensity = false,
+                triggeredByProbOnly = false
+            )
+        }
+
+        val points = series.hourlyPoints
+            .filter { it.timestampEpochMs in windowStartMs..windowEndMs }
+            .sortedBy { it.timestampEpochMs }
+
+        val minGuard = config.rainMinAmountGuardMmH.coerceAtLeast(0.0)
+        val effectiveIntensityThreshold = max(config.rainIntensityThresholdMmH, minGuard)
+
+        val matches = points.filter { point ->
             val prob = point.precipitationProbPct?.takeIf { it.isFinite() }
             val intensity = point.precipitationIntensityMmH?.takeIf { it.isFinite() }
-            val probHit = prob != null && prob >= config.rainProbThresholdPct
-            val intensityHit = intensity != null && intensity >= config.rainIntensityThresholdMmH
+            val passesMinAmountGuard = minGuard <= 0.0 || (intensity != null && intensity >= minGuard)
+            val probHit = prob != null && prob >= config.rainProbThresholdPct && passesMinAmountGuard
+            val intensityHit = intensity != null && intensity >= effectiveIntensityThreshold
             when (config.rainMatchMode) {
                 RainMatchMode.EITHER -> probHit || intensityHit
                 RainMatchMode.BOTH -> probHit && intensityHit
             }
         }
-        if (matches.isEmpty()) return null
 
-        val peak = matches.maxWithOrNull(
+        val peakMatch = matches.maxWithOrNull(
             compareBy<HourlyAlertPoint>(
                 { it.precipitationIntensityMmH?.takeIf { v -> v.isFinite() } ?: -1.0 },
                 { it.precipitationProbPct?.takeIf { v -> v.isFinite() } ?: -1.0 },
                 { -it.timestampEpochMs }
             )
-        ) ?: return null
-
-        val (winStart, winEnd) = computeContiguousWindow(
-            timestamps = matches.map { it.timestampEpochMs },
-            peakTimestampMs = peak.timestampEpochMs
         )
-        val matchedRule = when (config.rainMatchMode) {
+
+        val overallPeakIntensity = points
+            .mapNotNull { it.precipitationIntensityMmH?.takeIf { v -> v.isFinite() } }
+            .maxOrNull()
+        val overallPeakProb = points
+            .mapNotNull { it.precipitationProbPct?.takeIf { v -> v.isFinite() }?.roundToInt() }
+            .maxOrNull()
+        val overallPeakTimestamp = peakMatch?.timestampEpochMs
+            ?: points.maxWithOrNull(
+                compareBy<HourlyAlertPoint>(
+                    { it.precipitationIntensityMmH?.takeIf { v -> v.isFinite() } ?: -1.0 },
+                    { it.precipitationProbPct?.takeIf { v -> v.isFinite() } ?: -1.0 },
+                    { -it.timestampEpochMs }
+                )
+            )?.timestampEpochMs
+
+        val triggeredByIntensity = (peakMatch?.precipitationIntensityMmH?.takeIf { it.isFinite() } ?: -1.0) >=
+            effectiveIntensityThreshold
+        val triggeredByProbOnly = peakMatch != null && !triggeredByIntensity
+
+        val reading = RainModelPeakReading(
+            modelId = series.modelId,
+            modelName = series.modelName,
+            shortName = series.shortName,
+            peakIntensityMmH = peakMatch?.precipitationIntensityMmH?.takeIf { it.isFinite() }
+                ?: overallPeakIntensity,
+            peakProbPct = peakMatch?.precipitationProbPct?.takeIf { it.isFinite() }?.roundToInt()
+                ?: overallPeakProb,
+            probSourceName = series.probSourceName,
+            peakTimestampEpochMs = overallPeakTimestamp,
+            triggered = peakMatch != null,
+            fetchFailed = false
+        )
+
+        return SingleRainModelEval(
+            series = series,
+            reading = reading,
+            matches = matches,
+            peakMatch = peakMatch,
+            triggeredByIntensity = triggeredByIntensity,
+            triggeredByProbOnly = triggeredByProbOnly
+        )
+    }
+
+    private fun evaluateRain(
+        input: ThresholdEvaluationInput,
+        config: LocationAlertConfig,
+        inWindowPoints: List<HourlyAlertPoint>,
+        windowStartMs: Long,
+        windowEndMs: Long,
+    ): ThresholdAlertTrigger? {
+        val primarySeries = input.rainPrimarySeries ?: RainModelSeries(
+            modelId = config.rainPrimaryModelId,
+            modelName = input.forecastModelName,
+            shortName = shortModelLabel(input.forecastModelName),
+            hourlyPoints = inWindowPoints,
+            probSourceName = input.rainProbFallbackSourceName
+        )
+        val secondarySeries = input.rainSecondarySeries
+
+        val primaryEval = evaluateSingleRainSeries(primarySeries, config, windowStartMs, windowEndMs)
+        val secondaryEval = secondarySeries?.let {
+            evaluateSingleRainSeries(it, config, windowStartMs, windowEndMs)
+        }
+
+        val isDualConfigured = secondaryEval != null
+        val shouldFire = if (!isDualConfigured) {
+            primaryEval.reading.triggered
+        } else {
+            when (config.rainDualModelMode) {
+                DualModelTriggerMode.EITHER -> primaryEval.reading.triggered || secondaryEval!!.reading.triggered
+                DualModelTriggerMode.BOTH -> primaryEval.reading.triggered && secondaryEval!!.reading.triggered
+            }
+        }
+        if (!shouldFire) return null
+
+        val triggeredEvals = listOfNotNull(
+            primaryEval.takeIf { it.reading.triggered },
+            secondaryEval?.takeIf { it.reading.triggered }
+        )
+        val winningEval = triggeredEvals.maxWithOrNull(
+            compareBy<SingleRainModelEval>(
+                { it.peakMatch?.precipitationIntensityMmH?.takeIf { v -> v.isFinite() } ?: -1.0 },
+                { it.peakMatch?.precipitationProbPct?.takeIf { v -> v.isFinite() } ?: -1.0 },
+                { if (it === primaryEval) 1 else 0 }
+            )
+        ) ?: return null
+        val winningPeak = winningEval.peakMatch ?: return null
+
+        val allMatchTimestamps = triggeredEvals.flatMap { eval -> eval.matches.map { it.timestampEpochMs } }
+        val (winStart, winEnd) = computeContiguousWindow(
+            timestamps = allMatchTimestamps,
+            peakTimestampMs = winningPeak.timestampEpochMs
+        )
+
+        val bestProbPct = triggeredEvals
+            .mapNotNull { it.peakMatch?.precipitationProbPct?.takeIf { v -> v.isFinite() } }
+            .maxOrNull()
+            ?: listOfNotNull(primaryEval.reading.peakProbPct, secondaryEval?.reading?.peakProbPct)
+                .maxOrNull()?.toDouble()
+
+        val honestAttribution = buildHonestRainSourceAttribution(
+            primaryEval = primaryEval,
+            secondaryEval = secondaryEval,
+            winningEval = winningEval
+        )
+        val effectiveModelName = if (!isDualConfigured) {
+            // Single-model honest naming: if triggered purely by fallback rain %, never mislabel as primary!
+            if (winningEval.triggeredByProbOnly && !winningEval.series.probSourceName.isNullOrBlank()) {
+                winningEval.series.probSourceName
+            } else {
+                winningEval.series.modelName
+            }
+        } else {
+            honestAttribution
+        }
+
+        val matchedRule = buildRainMatchedRuleText(
+            config = config,
+            winningEval = winningEval,
+            isDualConfigured = isDualConfigured
+        )
+        val postPeakHint = derivePostPeakConditionHint(
+            hourlyPoints = inWindowPoints.ifEmpty { winningEval.series.hourlyPoints },
+            peakTimestampMs = winningPeak.timestampEpochMs,
+            windowEndMs = winEnd
+        )
+
+        return ThresholdAlertTrigger(
+            locationId = input.locationId,
+            locationName = input.locationName,
+            metricType = ThresholdMetricType.RAIN,
+            modelName = effectiveModelName,
+            peakValue = winningPeak.precipitationIntensityMmH?.takeIf { it.isFinite() } ?: 0.0,
+            secondaryPeakValue = bestProbPct,
+            peakTimestampEpochMs = winningPeak.timestampEpochMs,
+            isCurrent = winningPeak.timestampEpochMs <= input.nowEpochMs,
+            windowStartEpochMs = winStart,
+            windowEndEpochMs = winEnd,
+            matchedRuleText = matchedRule,
+            rainPrimaryReading = primaryEval.reading,
+            rainSecondaryReading = secondaryEval?.reading,
+            dualModelMode = if (isDualConfigured) config.rainDualModelMode else null,
+            postPeakHint = postPeakHint,
+            honestSourceAttribution = honestAttribution
+        )
+    }
+
+    private fun buildHonestRainSourceAttribution(
+        primaryEval: SingleRainModelEval,
+        secondaryEval: SingleRainModelEval?,
+        winningEval: SingleRainModelEval,
+    ): String {
+        if (secondaryEval == null) {
+            val probFallback = primaryEval.series.probSourceName
+            return when {
+                probFallback.isNullOrBlank() -> primaryEval.series.modelName
+                winningEval.triggeredByProbOnly ->
+                    "$probFallback (Rain %) · ${primaryEval.series.modelName} (mm/h)"
+                else ->
+                    "${primaryEval.series.modelName} (mm/h) · $probFallback (Rain %)"
+            }
+        }
+
+        val parts = mutableListOf<String>()
+        val pName = primaryEval.series.modelName
+        val sName = secondaryEval.series.modelName
+        if (secondaryEval.reading.fetchFailed) {
+            parts += "$pName ($sName unavailable)"
+        } else {
+            parts += "$pName + $sName"
+        }
+        val fallbackProviders = listOfNotNull(
+            primaryEval.series.probSourceName?.takeIf { primaryEval.reading.peakProbPct != null },
+            secondaryEval.series.probSourceName?.takeIf { secondaryEval.reading.peakProbPct != null }
+        ).distinct()
+        if (fallbackProviders.isNotEmpty()) {
+            parts += "Rain %: ${fallbackProviders.joinToString(", ")}"
+        }
+        return parts.joinToString(" · ")
+    }
+
+    private fun buildRainMatchedRuleText(
+        config: LocationAlertConfig,
+        winningEval: SingleRainModelEval,
+        isDualConfigured: Boolean,
+    ): String {
+        val base = when (config.rainMatchMode) {
             RainMatchMode.BOTH -> String.format(
                 Locale.US,
                 "Threshold: ≥ %.1f mm/h & ≥ %d%% within 12h",
@@ -102,28 +337,48 @@ object ThresholdAlertEvaluator {
                 config.rainProbThresholdPct
             )
             RainMatchMode.EITHER -> {
-                val intensityMet = (peak.precipitationIntensityMmH ?: -1.0) >= config.rainIntensityThresholdMmH
-                if (intensityMet) {
+                if (winningEval.triggeredByIntensity) {
                     String.format(Locale.US, "Threshold: ≥ %.1f mm/h within 12h", config.rainIntensityThresholdMmH)
                 } else {
                     String.format(Locale.US, "Threshold: ≥ %d%% chance within 12h", config.rainProbThresholdPct)
                 }
             }
         }
+        val guardSuffix = if (config.rainMinAmountGuardMmH > 0.0 && winningEval.triggeredByProbOnly) {
+            String.format(Locale.US, " (min %.1f mm/h guard)", config.rainMinAmountGuardMmH)
+        } else {
+            ""
+        }
+        val modeSuffix = if (isDualConfigured) {
+            when (config.rainDualModelMode) {
+                DualModelTriggerMode.EITHER -> " · Mode: Either model warns"
+                DualModelTriggerMode.BOTH -> " · Mode: Both models agree"
+            }
+        } else {
+            ""
+        }
+        return base + guardSuffix + modeSuffix
+    }
 
-        return ThresholdAlertTrigger(
-            locationId = input.locationId,
-            locationName = input.locationName,
-            metricType = ThresholdMetricType.RAIN,
-            modelName = input.forecastModelName,
-            peakValue = peak.precipitationIntensityMmH?.takeIf { it.isFinite() } ?: 0.0,
-            secondaryPeakValue = peak.precipitationProbPct?.takeIf { it.isFinite() },
-            peakTimestampEpochMs = peak.timestampEpochMs,
-            isCurrent = peak.timestampEpochMs <= input.nowEpochMs,
-            windowStartEpochMs = winStart,
-            windowEndEpochMs = winEnd,
-            matchedRuleText = matchedRule
-        )
+    private fun derivePostPeakConditionHint(
+        hourlyPoints: List<HourlyAlertPoint>,
+        peakTimestampMs: Long,
+        windowEndMs: Long,
+    ): String? {
+        val nextPoint = hourlyPoints
+            .firstOrNull {
+                it.timestampEpochMs >= windowEndMs &&
+                    it.timestampEpochMs > peakTimestampMs &&
+                    it.timestampEpochMs <= windowEndMs + 3L * HOUR_MS
+            }
+            ?: return null
+        val code = nextPoint.weatherCode ?: return null
+        return when (code) {
+            WeatherCode.CLEAR -> "then clearing"
+            WeatherCode.PARTLY_CLOUDY -> "then partly cloudy"
+            WeatherCode.CLOUDY -> "then cloudy"
+            else -> null
+        }
     }
 
     private fun evaluateUv(
@@ -159,18 +414,20 @@ object ThresholdAlertEvaluator {
             timestamps = candidates.map { it.timestampMs },
             peakTimestampMs = peak.timestampMs
         )
+        val uvSource = input.uvFallbackSourceName?.takeIf { it.isNotBlank() } ?: input.forecastModelName
 
         return ThresholdAlertTrigger(
             locationId = input.locationId,
             locationName = input.locationName,
             metricType = ThresholdMetricType.UV,
-            modelName = input.forecastModelName,
+            modelName = uvSource,
             peakValue = peak.value,
             peakTimestampEpochMs = peak.timestampMs,
             isCurrent = peak.isCurrent,
             windowStartEpochMs = winStart,
             windowEndEpochMs = winEnd,
-            matchedRuleText = String.format(Locale.US, "Threshold: UV ≥ %.1f within 12h", config.uvThreshold)
+            matchedRuleText = String.format(Locale.US, "Threshold: UV ≥ %.1f within 12h", config.uvThreshold),
+            honestSourceAttribution = uvSource
         )
     }
 
@@ -246,7 +503,8 @@ object ThresholdAlertEvaluator {
             isLiveAqiStation = peak.isLive,
             windowStartEpochMs = winStart,
             windowEndEpochMs = winEnd,
-            matchedRuleText = String.format(Locale.US, "Threshold: US AQI ≥ %d within 12h", config.aqiThresholdUs)
+            matchedRuleText = String.format(Locale.US, "Threshold: US AQI ≥ %d within 12h", config.aqiThresholdUs),
+            honestSourceAttribution = peak.modelName
         )
     }
 
@@ -363,6 +621,130 @@ object ThresholdAlertEvaluator {
         }
     }
 
+    /**
+     * Google Weather–style bold natural-language notification headline.
+     * Examples:
+     * - "Heavy rain (8.4 mm/h) around 3 PM"
+     * - "Rain around 2 PM, then cloudy"
+     * - "High UV (9) around midday"
+     * - "Unhealthy air (AQI 110) expected"
+     */
+    fun formatGoogleHeadline(
+        trigger: ThresholdAlertTrigger,
+        peakTimeText: String,
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): String {
+        val timePhrase = if (trigger.isCurrent) "right now" else "around $peakTimeText"
+        return when (trigger.metricType) {
+            ThresholdMetricType.RAIN -> {
+                val hintSuffix = if (!trigger.isCurrent && !trigger.postPeakHint.isNullOrBlank()) {
+                    ", ${trigger.postPeakHint}"
+                } else {
+                    ""
+                }
+                when {
+                    trigger.peakValue >= 7.5 -> String.format(
+                        Locale.US,
+                        "Heavy rain (%.1f mm/h) %s",
+                        trigger.peakValue,
+                        timePhrase
+                    )
+                    trigger.peakValue >= 2.5 -> String.format(
+                        Locale.US,
+                        "Rain (%.1f mm/h) %s%s",
+                        trigger.peakValue,
+                        timePhrase,
+                        hintSuffix
+                    )
+                    trigger.peakValue > 0.0 -> "Rain $timePhrase$hintSuffix"
+                    trigger.secondaryPeakValue != null -> String.format(
+                        Locale.US,
+                        "Rain likely (%d%%) %s",
+                        trigger.secondaryPeakValue.roundToInt(),
+                        timePhrase
+                    )
+                    else -> "Rain expected $timePhrase"
+                }
+            }
+            ThresholdMetricType.UV -> {
+                val uvRounded = trigger.peakValue.roundToInt()
+                val uvTimePhrase = if (trigger.isCurrent) {
+                    "right now"
+                } else {
+                    val cal = Calendar.getInstance(timeZone).apply { timeInMillis = trigger.peakTimestampEpochMs }
+                    val hour = cal.get(Calendar.HOUR_OF_DAY)
+                    if (hour in 11..13) "around midday" else "around $peakTimeText"
+                }
+                val label = when {
+                    trigger.peakValue >= 11.0 -> "Extreme UV"
+                    trigger.peakValue >= 8.0 -> "High UV"
+                    trigger.peakValue >= 6.0 -> "High UV"
+                    else -> "Elevated UV"
+                }
+                "$label ($uvRounded) $uvTimePhrase"
+            }
+            ThresholdMetricType.AQI -> {
+                val aqi = trigger.peakValue.roundToInt()
+                val suffix = if (trigger.isCurrent) "right now" else "expected"
+                val label = when {
+                    aqi >= 301 -> "Hazardous air"
+                    aqi >= 201 -> "Very unhealthy air"
+                    aqi >= 101 -> "Unhealthy air"
+                    else -> "Elevated AQI"
+                }
+                "$label (AQI $aqi) $suffix"
+            }
+        }
+    }
+
+    /**
+     * Google Weather–style single compact scannable subtitle line with micro-emoji & location.
+     * Examples:
+     * - "🌧️ 80% · Atmo AI 4.2 mm / MetNet 3.1 mm · Santo Tomas"
+     * - "☀️ UV 9.2 · 11 AM–2 PM · Santo Tomas"
+     * - "😷 US AQI 110 · NASA GEOS-CF · Santo Tomas"
+     */
+    fun formatGoogleSubtitle(
+        trigger: ThresholdAlertTrigger,
+        timeWindowText: String,
+    ): String {
+        return when (trigger.metricType) {
+            ThresholdMetricType.RAIN -> {
+                val parts = mutableListOf<String>()
+                val prob = trigger.secondaryPeakValue?.roundToInt()
+                val primary = trigger.rainPrimaryReading
+                val secondary = trigger.rainSecondaryReading
+
+                if (primary != null && secondary != null) {
+                    val pVal = if (primary.fetchFailed) "—" else formatCompactMm(primary.peakIntensityMmH)
+                    val sVal = if (secondary.fetchFailed) "—" else formatCompactMm(secondary.peakIntensityMmH)
+                    val prefix = if (prob != null) "🌧️ $prob%" else "🌧️"
+                    parts += "$prefix · ${primary.shortName} $pVal / ${secondary.shortName} $sVal"
+                } else {
+                    val inner = buildList {
+                        if (prob != null) add("$prob%")
+                        if (trigger.peakValue > 0.0) {
+                            add(String.format(Locale.US, "%.1f mm/h", trigger.peakValue))
+                        }
+                        add(primary?.shortName ?: shortModelLabel(trigger.modelName))
+                    }.joinToString(" · ")
+                    parts += "🌧️ $inner"
+                }
+                parts += trigger.locationName
+                parts.joinToString(" · ")
+            }
+            ThresholdMetricType.UV -> {
+                val uvText = String.format(Locale.US, "UV %.1f", trigger.peakValue)
+                "☀️ $uvText · $timeWindowText · ${trigger.locationName}"
+            }
+            ThresholdMetricType.AQI -> {
+                val aqi = trigger.peakValue.roundToInt()
+                val shortSource = shortModelLabel(trigger.modelName)
+                "😷 US AQI $aqi · $shortSource · ${trigger.locationName}"
+            }
+        }
+    }
+
     fun formatExpandedBody(
         trigger: ThresholdAlertTrigger,
         timeWindowText: String,
@@ -370,14 +752,79 @@ object ThresholdAlertEvaluator {
         val details = formatPeakSummary(trigger).replace(", ", " · ")
         val lines = buildList {
             add("Peak: $details ($timeWindowText)")
-            if (trigger.modelName.isNotBlank()) {
-                add("Source: ${trigger.modelName}")
+            if (trigger.metricType == ThresholdMetricType.RAIN &&
+                trigger.rainPrimaryReading != null &&
+                trigger.rainSecondaryReading != null
+            ) {
+                val p = trigger.rainPrimaryReading
+                val s = trigger.rainSecondaryReading
+                val agreementText = when {
+                    p.triggered && s.triggered -> "Both models agree"
+                    p.fetchFailed || s.fetchFailed -> "1 model active (other unavailable)"
+                    else -> "1 of 2 models warns"
+                }
+                add("Models: $agreementText")
+                add("• ${formatSingleModelReadingLine(p)}")
+                add("• ${formatSingleModelReadingLine(s)}")
+                val fallbackProbProviders = listOfNotNull(
+                    p.takeIf { !it.probSourceName.isNullOrBlank() && it.peakProbPct != null }
+                        ?.let { "${it.peakProbPct}% via ${it.probSourceName}" },
+                    s.takeIf { !it.probSourceName.isNullOrBlank() && it.peakProbPct != null }
+                        ?.let { "${it.peakProbPct}% via ${it.probSourceName}" }
+                ).distinct()
+                if (fallbackProbProviders.isNotEmpty()) {
+                    add("• Rain %: ${fallbackProbProviders.joinToString(" / ")}")
+                }
+            } else {
+                val sourceText = trigger.honestSourceAttribution.ifBlank { trigger.modelName }
+                if (sourceText.isNotBlank()) {
+                    add("Source: $sourceText")
+                }
             }
             if (trigger.matchedRuleText.isNotBlank()) {
                 add(trigger.matchedRuleText)
             }
         }
         return lines.joinToString("\n")
+    }
+
+    private fun formatSingleModelReadingLine(reading: RainModelPeakReading): String {
+        if (reading.fetchFailed) {
+            return "${reading.modelName}: unavailable"
+        }
+        val mmText = reading.peakIntensityMmH?.let { String.format(Locale.US, "%.1f mm/h", it) }
+        // Only show % inline under a model if that model natively produced the probability (not fallback!)
+        val nativeProbText = if (reading.probSourceName.isNullOrBlank()) {
+            reading.peakProbPct?.let { "$it%" }
+        } else {
+            null
+        }
+        val metricsText = listOfNotNull(mmText, nativeProbText).joinToString(", ").ifBlank { "no data" }
+        val status = if (reading.triggered) "warns" else "below threshold"
+        return "${reading.modelName}: $metricsText ($status)"
+    }
+
+    private fun formatCompactMm(mm: Double?): String {
+        return if (mm == null || !mm.isFinite()) "—" else String.format(Locale.US, "%.1f mm", mm)
+    }
+
+    fun shortModelLabel(fullName: String): String {
+        val trimmed = fullName.trim()
+        return when {
+            trimmed.contains("Atmo AI", ignoreCase = true) -> "Atmo AI"
+            trimmed.contains("PAGASA ECMWF", ignoreCase = true) -> "PAGASA ECMWF"
+            trimmed.contains("MetNet", ignoreCase = true) && trimmed.contains("Open-Meteo", ignoreCase = true) ->
+                "Open-Meteo 15m"
+            trimmed.contains("MetNet", ignoreCase = true) -> "MetNet"
+            trimmed.contains("WeatherNext", ignoreCase = true) -> "WeatherNext"
+            trimmed.contains("ECMWF IFS", ignoreCase = true) -> "ECMWF IFS"
+            trimmed.contains("ECMWF AIFS", ignoreCase = true) -> "ECMWF AIFS"
+            trimmed.contains("Ensemble", ignoreCase = true) -> "Ensemble"
+            trimmed.contains("Open-Meteo (Fallback)", ignoreCase = true) -> "Open-Meteo Fallback"
+            trimmed.contains("Open-Meteo", ignoreCase = true) -> "Open-Meteo"
+            trimmed.contains("NASA GEOS-CF", ignoreCase = true) -> "NASA GEOS-CF"
+            else -> trimmed.take(20)
+        }
     }
 
     fun computeNext12hPeaks(input: ThresholdEvaluationInput): Next12hPeakSnapshot {
@@ -387,12 +834,27 @@ object ThresholdAlertEvaluator {
         val inWindowPoints = input.hourlyPoints
             .filter { it.timestampEpochMs in windowStartMs..windowEndMs }
 
-        val maxRainMmH = inWindowPoints
+        val primaryRainPoints = input.rainPrimarySeries?.hourlyPoints
+            ?.filter { it.timestampEpochMs in windowStartMs..windowEndMs }
+            ?: inWindowPoints
+        val secondaryRainPoints = input.rainSecondarySeries
+            ?.takeIf { !it.fetchFailed }
+            ?.hourlyPoints
+            ?.filter { it.timestampEpochMs in windowStartMs..windowEndMs }
+
+        val maxRainMmH = primaryRainPoints
             .mapNotNull { it.precipitationIntensityMmH?.takeIf { v -> v.isFinite() } }
             .maxOrNull()
-        val maxRainProb = inWindowPoints
+        val maxRainProb = primaryRainPoints
             .mapNotNull { it.precipitationProbPct?.takeIf { v -> v.isFinite() }?.roundToInt() }
             .maxOrNull()
+        val secondaryMaxRainMmH = secondaryRainPoints
+            ?.mapNotNull { it.precipitationIntensityMmH?.takeIf { v -> v.isFinite() } }
+            ?.maxOrNull()
+        val secondaryMaxRainProb = secondaryRainPoints
+            ?.mapNotNull { it.precipitationProbPct?.takeIf { v -> v.isFinite() }?.roundToInt() }
+            ?.maxOrNull()
+
         val maxUv = (listOfNotNull(input.currentUvIndex?.takeIf { it.isFinite() }) +
             inWindowPoints.mapNotNull { it.uvIndex?.takeIf { v -> v.isFinite() } })
             .maxOrNull()
@@ -407,7 +869,16 @@ object ThresholdAlertEvaluator {
             maxUsAqi = maxAqi,
             forecastModelName = input.forecastModelName,
             aqiModelName = input.aqiModelName,
-            hasWeatherData = input.hourlyPoints.isNotEmpty() || input.currentUvIndex != null || input.currentUsAqi != null
+            hasWeatherData = input.hourlyPoints.isNotEmpty() ||
+                primaryRainPoints.isNotEmpty() ||
+                input.currentUvIndex != null ||
+                input.currentUsAqi != null,
+            primaryRainModelShortName = input.rainPrimarySeries?.shortName
+                ?: shortModelLabel(input.forecastModelName),
+            secondaryRainModelShortName = input.rainSecondarySeries?.shortName,
+            secondaryMaxRainMmH = secondaryMaxRainMmH,
+            secondaryMaxRainProbPct = secondaryMaxRainProb,
+            rainProbFallbackSource = input.rainPrimarySeries?.probSourceName ?: input.rainProbFallbackSourceName
         )
     }
 

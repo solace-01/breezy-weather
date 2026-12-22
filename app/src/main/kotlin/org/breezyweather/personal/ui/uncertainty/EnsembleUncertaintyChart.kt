@@ -88,6 +88,7 @@ import org.breezyweather.common.extensions.windowHeightInDp
 import org.breezyweather.domain.settings.SettingsManager
 import org.breezyweather.personal.ensemble.EnsembleModelLabels
 import org.breezyweather.personal.ensemble.EnsembleSpreadSource
+import org.breezyweather.personal.fallback.FallbackMetric
 import org.breezyweather.personal.ui.common.ChartScrubHolder
 import org.breezyweather.personal.ui.common.rememberCachedCartesianValueFormatter
 import org.breezyweather.personal.ui.common.rememberChartScrubHolder
@@ -149,13 +150,29 @@ fun EnsembleSpreadChartHost(
     }
     val spreadViewModel: EnsembleSpreadViewModel = viewModel()
 
-    val (isNativeEnsemble, activeModelName) = remember(location.forecastSource, entryPoint) {
+    val fallbackMetrics = remember(location.formattedId, location.forecastSource, entryPoint) {
+        entryPoint.weatherFallbackStore().getFallbackMetrics(
+            locationId = location.formattedId,
+            forecastSourceId = location.forecastSource
+        )
+    }
+    val (isNativeEnsemble, activeModelName) = remember(
+        location.forecastSource,
+        metric,
+        fallbackMetrics,
+        entryPoint
+    ) {
         val activeSource = entryPoint.sourceManager().getWeatherSource(location.forecastSource)
         val native = activeSource is EnsembleSpreadSource || location.forecastSource == ENSEMBLE_SOURCE_ID
-        val name = (activeSource as? PanahonAtmoService)?.getActiveModelDisplayName()
+        val primaryName = (activeSource as? PanahonAtmoService)?.getActiveModelDisplayName()
             ?: activeSource?.name
             ?: location.forecastSource
-        native to name
+        val resolvedName = resolveSpreadPrimaryModelName(
+            metric = metric,
+            primaryModelName = primaryName,
+            fallbackMetrics = fallbackMetrics
+        )
+        native to resolvedName
     }
 
     val isSpreadEnabled by spreadViewModel.isSpreadEnabled.collectAsState()
@@ -1063,3 +1080,21 @@ private fun formatMetricValue(
 
 private const val ENSEMBLE_SOURCE_ID = "openmeteo_ensemble_personal"
 private const val SCRUB_MATCH_TOLERANCE_MS = 90L * 60_000L
+
+internal fun resolveSpreadPrimaryModelName(
+    metric: SpreadMetric,
+    primaryModelName: String,
+    fallbackMetrics: Set<FallbackMetric>,
+): String {
+    val fallbackMetric = when (metric) {
+        SpreadMetric.TEMPERATURE -> FallbackMetric.AIR_TEMPERATURE
+        SpreadMetric.HUMIDITY -> FallbackMetric.HUMIDITY
+        SpreadMetric.PRESSURE -> FallbackMetric.PRESSURE
+        SpreadMetric.PRECIPITATION, SpreadMetric.WIND -> null
+    }
+    return if (fallbackMetric != null && fallbackMetric in fallbackMetrics) {
+        "Open-Meteo (Fallback)"
+    } else {
+        primaryModelName
+    }
+}

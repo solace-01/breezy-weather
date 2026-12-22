@@ -286,8 +286,10 @@ private fun UVChart(
         topAxisItemPlacer = remember(mappedValues) {
             TimeTopAxisItemPlacer(mappedValues.keys.toImmutableList())
         },
-        endAxisValueFormatter = { _, value, _ ->
-            value.roundToInt().format(decimals = 0, locale = context.currentLocale)
+        endAxisValueFormatter = remember(context.currentLocale) {
+            { _, value, _ ->
+                value.roundToInt().format(decimals = 0, locale = context.currentLocale)
+            }
         },
         colors = remember {
             persistentListOf(
@@ -309,9 +311,11 @@ private fun UVChart(
                     ?: "-"
             }
         },
-        trendHorizontalLines = persistentMapOf(
-            UV.UV_INDEX_MIDDLE to context.getString(R.string.uv_alert_level)
-        ),
+        trendHorizontalLines = remember(context) {
+            persistentMapOf(
+                UV.UV_INDEX_MIDDLE to context.getString(R.string.uv_alert_level)
+            )
+        },
         endAxisItemPlacer = remember { VerticalAxis.ItemPlacer.step({ 1.0 }) }, // Every rounded UVI
         markerVisibilityListener = markerVisibilityListener
     )

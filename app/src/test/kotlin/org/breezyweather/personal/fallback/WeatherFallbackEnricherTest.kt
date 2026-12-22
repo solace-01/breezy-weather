@@ -382,4 +382,75 @@ class WeatherFallbackEnricherTest {
         offlineResult.current?.temperature?.temperature?.inCelsius
             .shouldNotBeNull() shouldBe (37.8 plusOrMinus 0.01)
     }
+
+    @Test
+    fun `detectMissingMetrics ignores 1-2 past null hours when future air temperature exists, and flags when future hours are all null`() {
+        val nowMs = 1_797_487_200_000L // exact hour
+        val hourMs = 3_600_000L
+
+        // Case 1: 2 past/midnight hours have null air temp, but future hours have genuine Atmo AI temperatures
+        val partialPastNull = WeatherWrapper(
+            hourlyForecast = listOf(
+                HourlyWrapper(
+                    date = Date(nowMs - 2L * hourMs),
+                    temperature = TemperatureWrapper(temperature = null, feelsLike = 28.0.celsius)
+                ),
+                HourlyWrapper(
+                    date = Date(nowMs - 1L * hourMs),
+                    temperature = TemperatureWrapper(temperature = null, feelsLike = 29.0.celsius)
+                ),
+                HourlyWrapper(
+                    date = Date(nowMs),
+                    temperature = TemperatureWrapper(temperature = 30.5.celsius, feelsLike = 34.0.celsius)
+                ),
+                HourlyWrapper(
+                    date = Date(nowMs + hourMs),
+                    temperature = TemperatureWrapper(temperature = 31.0.celsius, feelsLike = 35.0.celsius)
+                )
+            )
+        )
+        val missingPartial = WeatherFallbackEnricher.detectMissingMetrics(partialPastNull, nowEpochMs = nowMs)
+        missingPartial.contains(FallbackMetric.AIR_TEMPERATURE) shouldBe false
+
+        // Case 2: 1 stale past hour has air temp, but ALL future forecast hours are null (lacks future data)
+        val futureAllNull = WeatherWrapper(
+            hourlyForecast = listOf(
+                HourlyWrapper(
+                    date = Date(nowMs - 2L * hourMs),
+                    temperature = TemperatureWrapper(temperature = 27.0.celsius)
+                ),
+                HourlyWrapper(
+                    date = Date(nowMs),
+                    temperature = TemperatureWrapper(temperature = null, feelsLike = 34.0.celsius)
+                ),
+                HourlyWrapper(
+                    date = Date(nowMs + hourMs),
+                    temperature = TemperatureWrapper(temperature = null, feelsLike = 35.0.celsius)
+                )
+            )
+        )
+        val missingFuture = WeatherFallbackEnricher.detectMissingMetrics(futureAllNull, nowEpochMs = nowMs)
+        missingFuture.contains(FallbackMetric.AIR_TEMPERATURE) shouldBe true
+    }
+
+    @Test
+    fun `resolveSpreadPrimaryModelName matches Open-Meteo Fallback whenever metric uses fallback`() {
+        org.breezyweather.personal.ui.uncertainty.resolveSpreadPrimaryModelName(
+            metric = org.breezyweather.personal.ui.uncertainty.SpreadMetric.TEMPERATURE,
+            primaryModelName = "PAGASA PANaHON (Atmo AI)",
+            fallbackMetrics = setOf(FallbackMetric.AIR_TEMPERATURE, FallbackMetric.HUMIDITY)
+        ) shouldBe "Open-Meteo (Fallback)"
+
+        org.breezyweather.personal.ui.uncertainty.resolveSpreadPrimaryModelName(
+            metric = org.breezyweather.personal.ui.uncertainty.SpreadMetric.HUMIDITY,
+            primaryModelName = "PAGASA PANaHON (Atmo AI)",
+            fallbackMetrics = setOf(FallbackMetric.HUMIDITY)
+        ) shouldBe "Open-Meteo (Fallback)"
+
+        org.breezyweather.personal.ui.uncertainty.resolveSpreadPrimaryModelName(
+            metric = org.breezyweather.personal.ui.uncertainty.SpreadMetric.PRECIPITATION,
+            primaryModelName = "PAGASA PANaHON (Atmo AI)",
+            fallbackMetrics = setOf(FallbackMetric.AIR_TEMPERATURE, FallbackMetric.HUMIDITY)
+        ) shouldBe "PAGASA PANaHON (Atmo AI)"
+    }
 }
