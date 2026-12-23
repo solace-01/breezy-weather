@@ -78,18 +78,22 @@ configure<ApplicationExtension> {
     }
     val personalStoreFileProp = (
         keystoreProperties.getProperty("storeFile")
+            ?: System.getenv("PERSONAL_KEYSTORE_PATH")
             ?: System.getenv("RELEASE_KEYSTORE_PATH")
         )?.trim().orEmpty()
     val personalStorePassProp = (
         keystoreProperties.getProperty("storePassword")
+            ?: System.getenv("PERSONAL_KEYSTORE_PASSWORD")
             ?: System.getenv("RELEASE_KEYSTORE_PASSWORD")
         )?.trim().orEmpty()
     val personalKeyAliasProp = (
         keystoreProperties.getProperty("keyAlias")
+            ?: System.getenv("PERSONAL_KEY_ALIAS")
             ?: System.getenv("RELEASE_KEY_ALIAS")
         )?.trim().orEmpty()
     val personalKeyPassProp = (
         keystoreProperties.getProperty("keyPassword")
+            ?: System.getenv("PERSONAL_KEY_PASSWORD")
             ?: System.getenv("RELEASE_KEY_PASSWORD")
         )?.trim().orEmpty()
     val personalKeystoreFile = if (personalStoreFileProp.isNotEmpty()) {

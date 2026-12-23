@@ -1,4 +1,4 @@
-name: Publish Breezy Solace Release
+name: Publish Solace Weather Release
 
 on:
   push:
@@ -29,7 +29,7 @@ env:
 
 jobs:
   release:
-    name: Test, Sign & Publish Breezy Solace Release
+    name: Test, Sign & Publish Solace Weather Release
     runs-on: ubuntu-latest
 
     steps:
@@ -49,17 +49,19 @@ jobs:
       - name: Verify required release signing secrets
         run: |
           set -e
-          missing=0
-          for var in RELEASE_KEYSTORE_BASE64 RELEASE_KEYSTORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do
-            if [ -z "${!var}" ]; then
-              echo "::error::Missing required repository secret: $var"
-              missing=1
-            fi
-          done
-          if [ "$missing" -ne 0 ]; then
+          KS_B64="${PERSONAL_KEYSTORE_BASE64:-$RELEASE_KEYSTORE_BASE64}"
+          KS_PASS="${PERSONAL_KEYSTORE_PASSWORD:-$RELEASE_KEYSTORE_PASSWORD}"
+          K_ALIAS="${PERSONAL_KEY_ALIAS:-$RELEASE_KEY_ALIAS}"
+          K_PASS="${PERSONAL_KEY_PASSWORD:-$RELEASE_KEY_PASSWORD}"
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ] || [ -z "$K_ALIAS" ] || [ -z "$K_PASS" ]; then
+            echo "::error::Missing required keystore secrets. Configure PERSONAL_KEYSTORE_BASE64/PASSWORD/ALIAS/KEY_PASSWORD (or RELEASE_KEYSTORE_*)."
             exit 1
           fi
         env:
+          PERSONAL_KEYSTORE_BASE64: ${{ secrets.PERSONAL_KEYSTORE_BASE64 }}
+          PERSONAL_KEYSTORE_PASSWORD: ${{ secrets.PERSONAL_KEYSTORE_PASSWORD }}
+          PERSONAL_KEY_ALIAS: ${{ secrets.PERSONAL_KEY_ALIAS }}
+          PERSONAL_KEY_PASSWORD: ${{ secrets.PERSONAL_KEY_PASSWORD }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
@@ -135,8 +137,10 @@ jobs:
       - name: Decode encrypted release keystore
         run: |
           set -e
-          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > app/personal-release.jks
+          KS_B64="${PERSONAL_KEYSTORE_BASE64:-$RELEASE_KEYSTORE_BASE64}"
+          printf '%s' "$KS_B64" | base64 --decode > app/personal-release.jks
         env:
+          PERSONAL_KEYSTORE_BASE64: ${{ secrets.PERSONAL_KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
 
       - name: Assemble signed basicRelease APKs
@@ -144,6 +148,10 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleBasicRelease -PpersonalReleaseRevision=${{ steps.meta.outputs.revision }}
         env:
+          PERSONAL_KEYSTORE_PATH: app/personal-release.jks
+          PERSONAL_KEYSTORE_PASSWORD: ${{ secrets.PERSONAL_KEYSTORE_PASSWORD }}
+          PERSONAL_KEY_ALIAS: ${{ secrets.PERSONAL_KEY_ALIAS }}
+          PERSONAL_KEY_PASSWORD: ${{ secrets.PERSONAL_KEY_PASSWORD }}
           RELEASE_KEYSTORE_PATH: app/personal-release.jks
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
@@ -179,7 +187,7 @@ jobs:
         if: always()
         run: rm -f app/personal-release.jks local.properties
 
-      - name: Publish signed APKs to GitHub Releases
+      - name: Publish raw signed APKs to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
@@ -188,12 +196,18 @@ jobs:
           CUSTOM_NOTES: ${{ inputs.release_notes }}
         run: |
           set -e
-          ARM64_APK="app/build/outputs/apk/basic/release/app-basic-arm64-v8a-release.apk"
-          UNIVERSAL_APK="app/build/outputs/apk/basic/release/app-basic-universal-release.apk"
+          DIST_DIR="app/build/outputs/apk/basic/release/dist"
+          mkdir -p "$DIST_DIR"
+          ARM64_NAME="Solace-Weather-v${UPSTREAM_VERSION}-r${REVISION}-arm64-v8a.apk"
+          UNIVERSAL_NAME="Solace-Weather-v${UPSTREAM_VERSION}-r${REVISION}-universal.apk"
+          ARM64_APK="${DIST_DIR}/${ARM64_NAME}"
+          UNIVERSAL_APK="${DIST_DIR}/${UNIVERSAL_NAME}"
+          cp "app/build/outputs/apk/basic/release/app-basic-arm64-v8a-release.apk" "$ARM64_APK"
+          cp "app/build/outputs/apk/basic/release/app-basic-universal-release.apk" "$UNIVERSAL_APK"
 
           NOTES_FILE=$(mktemp)
           {
-            echo "## Breezy Solace v${UPSTREAM_VERSION}-r${REVISION}"
+            echo "## Solace Weather v${UPSTREAM_VERSION}-r${REVISION}"
             echo ""
             if [ -n "$CUSTOM_NOTES" ]; then
               echo "$CUSTOM_NOTES"
@@ -202,12 +216,12 @@ jobs:
               echo "Signed personal release built from branch \`personal\` (based on Breezy Weather v${UPSTREAM_VERSION})."
               echo ""
             fi
-            echo "### Which file to download on your phone"
-            echo "- **\`app-basic-arm64-v8a-release.apk\`** — Recommended for almost all modern Android phones (smaller download)."
-            echo "- **\`app-basic-universal-release.apk\`** — Universal fallback if your device uses a different CPU architecture."
+            echo "### Direct Raw APK Downloads (Tap on phone to update in-place — no zip, no uninstall!)"
+            echo "- **\`${ARM64_NAME}\`** — Recommended for almost all modern Android phones (smaller download)."
+            echo "- **\`${UNIVERSAL_NAME}\`** — Universal fallback if your device uses a different CPU architecture."
             echo ""
-            echo "### Locked Signing Verification"
-            echo "- Package ID: \`org.breezyweather.solace\`"
+            echo "### Guaranteed In-Place Update Identity"
+            echo "- Package ID: \`io.solace.weather\`"
             echo "- Signing SHA-256: \`${LOCKED_SIGNING_SHA256}\`"
           } > "$NOTES_FILE"
 
@@ -217,10 +231,10 @@ jobs:
             else
               echo "Release $RELEASE_TAG already exists; uploading any missing assets without overwriting existing ones."
               EXISTING_ASSETS=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
-              if ! printf '%s\n' "$EXISTING_ASSETS" | grep -qx "app-basic-arm64-v8a-release.apk"; then
+              if ! printf '%s\n' "$EXISTING_ASSETS" | grep -qx "$ARM64_NAME"; then
                 gh release upload "$RELEASE_TAG" "$ARM64_APK"
               fi
-              if ! printf '%s\n' "$EXISTING_ASSETS" | grep -qx "app-basic-universal-release.apk"; then
+              if ! printf '%s\n' "$EXISTING_ASSETS" | grep -qx "$UNIVERSAL_NAME"; then
                 gh release upload "$RELEASE_TAG" "$UNIVERSAL_APK"
               fi
             fi
@@ -229,7 +243,7 @@ jobs:
               "$ARM64_APK" \
               "$UNIVERSAL_APK" \
               --target personal \
-              --title "Breezy Solace v${UPSTREAM_VERSION}-r${REVISION}" \
+              --title "Solace Weather v${UPSTREAM_VERSION}-r${REVISION}" \
               --notes-file "$NOTES_FILE"
           fi
           rm -f "$NOTES_FILE"

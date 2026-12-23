@@ -299,7 +299,9 @@ private fun PressureChart(
                 }
             }
         },
-        endAxisValueFormatter = { _, value, _ -> value.toPressure(pressureUnit).formatMeasure(context) },
+        endAxisValueFormatter = remember(pressureUnit) {
+            { _, value, _ -> value.toPressure(pressureUnit).formatMeasure(context) }
+        },
         colors = remember {
             persistentListOf(
                 persistentMapOf(
@@ -322,10 +324,12 @@ private fun PressureChart(
                 )
             )
         },
-        trendHorizontalLines = persistentMapOf(
-            PressureUnit.STANDARD.pascals.toDouble(pressureUnit) to
-                context.getString(R.string.pressure_standard)
-        ),
+        trendHorizontalLines = remember(pressureUnit) {
+            persistentMapOf(
+                PressureUnit.STANDARD.pascals.toDouble(pressureUnit) to
+                    context.getString(R.string.pressure_standard)
+            )
+        },
         minY = minY,
         endAxisItemPlacer = remember { VerticalAxis.ItemPlacer.step({ chartStep }) },
         markerVisibilityListener = markerVisibilityListener

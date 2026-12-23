@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Clean dark slate / sky-navy splash background on Android 12+ dark mode -->
+    <color name="colorSplashScreen">#121A2A</color>
+    <color name="ic_launcher_background">#121A2A</color>
+</resources>

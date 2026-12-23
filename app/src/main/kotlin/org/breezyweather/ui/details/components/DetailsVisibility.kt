@@ -326,7 +326,9 @@ private fun VisibilityChart(
         topAxisItemPlacer = remember(mappedValues) {
             TimeTopAxisItemPlacer(mappedValues.keys.toImmutableList())
         },
-        endAxisValueFormatter = { _, value, _ -> value.toDistance(distanceUnit).formatMeasure(context) },
+        endAxisValueFormatter = remember(distanceUnit) {
+            { _, value, _ -> value.toDistance(distanceUnit).formatMeasure(context) }
+        },
         colors = remember {
             persistentListOf(
                 persistentMapOf(

@@ -579,8 +579,8 @@ class ThresholdAlertEvaluatorTest {
 
         ThresholdAlertEvaluator.formatCollapsedSummary(rain, "4:00 PM") shouldBe
             "Heavy rain (12.4 mm/h · 85%) around 4:00 PM"
-        ThresholdAlertEvaluator.formatExpandedBody(rain, "3:00 PM – 5:00 PM") shouldBe
-            "Peak: 12.4 mm/h · 85% (3:00 PM – 5:00 PM)\nSource: PAGASA PANaHON (Atmo AI)\nThreshold: ≥ 5.0 mm/h within 12h"
+        ThresholdAlertEvaluator.formatExpandedBody(rain, "3 PM – 5 PM") shouldBe
+            "PAGASA Atmo AI: 12.4 mm/h · 3 PM – 5 PM\nSee full forecast for Santo Tomas"
     }
 
     @Test
@@ -706,9 +706,11 @@ class ThresholdAlertEvaluatorTest {
         trigger.modelName shouldBe ThresholdAlertRunner.OPEN_METEO_FALLBACK_LABEL
         trigger.honestSourceAttribution shouldBe
             "Open-Meteo (Fallback) (Rain %) · PAGASA PANaHON (Atmo AI) (mm/h)"
-        val expanded = ThresholdAlertEvaluator.formatExpandedBody(trigger, "2:00 PM – 3:00 PM")
-        expanded.contains("Open-Meteo (Fallback)") shouldBe true
-        (expanded.contains("Source: PAGASA PANaHON (Atmo AI)\n")) shouldBe false
+        val expanded = ThresholdAlertEvaluator.formatExpandedBody(trigger, "2 PM – 3 PM")
+        expanded.lines() shouldHaveSize 2
+        expanded.contains("Threshold:") shouldBe false
+        expanded.contains("Mode:") shouldBe false
+        expanded.contains("MetNet keyless") shouldBe false
     }
 
     @Test
@@ -770,17 +772,17 @@ class ThresholdAlertEvaluatorTest {
         eitherRain.rainPrimaryReading!!.triggered shouldBe true
         eitherRain.rainSecondaryReading!!.triggered shouldBe false
 
-        val headline = ThresholdAlertEvaluator.formatGoogleHeadline(eitherRain, "2:00 PM", manilaTz)
-        headline shouldBe "Rain (4.2 mm/h) around 2:00 PM, then cloudy"
+        val headline = ThresholdAlertEvaluator.formatGoogleHeadline(eitherRain, "2 PM", manilaTz)
+        headline shouldBe "Rain around 2 PM, then cloudy"
 
-        val subtitle = ThresholdAlertEvaluator.formatGoogleSubtitle(eitherRain, "2:00 PM – 3:00 PM")
-        subtitle shouldBe "🌧️ 80% · Atmo AI 4.2 mm / MetNet 0.3 mm · Santo Tomas"
+        val subtitle = ThresholdAlertEvaluator.formatGoogleSubtitle(eitherRain, "2 PM – 3 PM")
+        subtitle shouldBe "🌧️ 80% · 4.2 mm/h · Santo Tomas"
 
-        val expanded = ThresholdAlertEvaluator.formatExpandedBody(eitherRain, "2:00 PM – 3:00 PM")
-        expanded.contains("1 of 2 models warns") shouldBe true
-        expanded.contains("PAGASA PANaHON (Atmo AI): 4.2 mm/h (warns)") shouldBe true
-        expanded.contains("Google MetNet Global: 0.3 mm/h, 20% (below threshold)") shouldBe true
-        expanded.contains("Rain %: 80% via Open-Meteo (Fallback)") shouldBe true
+        val expanded = ThresholdAlertEvaluator.formatExpandedBody(eitherRain, "2 PM – 3 PM")
+        expanded shouldBe "PAGASA Atmo AI: 4.2 mm/h · Google MetNet: 0.3 mm/h\nSee full forecast for Santo Tomas"
+        expanded.contains("Threshold:") shouldBe false
+        expanded.contains("Mode:") shouldBe false
+        expanded.contains("MetNet keyless") shouldBe false
 
         // BOTH mode: suppressed when only 1 model crosses threshold
         ThresholdAlertEvaluator.evaluate(
@@ -802,16 +804,27 @@ class ThresholdAlertEvaluatorTest {
         ) { null }
         bothTriggers shouldHaveSize 1
         val bothRain = bothTriggers.single()
-        ThresholdAlertEvaluator.formatGoogleSubtitle(bothRain, "2:00 PM – 3:00 PM") shouldBe
-            "🌧️ 80% · Atmo AI 4.2 mm / MetNet 3.1 mm · Santo Tomas"
-        ThresholdAlertEvaluator.formatExpandedBody(bothRain, "2:00 PM – 3:00 PM")
-            .contains("Both models agree") shouldBe true
+        ThresholdAlertEvaluator.formatGoogleSubtitle(bothRain, "2 PM – 3 PM") shouldBe
+            "🌧️ 80% · 4.2 mm/h (2 models) · Santo Tomas"
+        ThresholdAlertEvaluator.formatExpandedBody(bothRain, "2 PM – 3 PM") shouldBe
+            "PAGASA Atmo AI: 4.2 mm/h · Google MetNet: 3.1 mm/h\nSee full forecast for Santo Tomas"
     }
 
     @Test
-    fun `Google-style UV and AQI headlines, subtitles, and UV fallback attribution are clean and honest`() {
+    fun `Google-style UV, AQI, rounded hours, and keyless model stripping match clean 2-line spec`() {
         val nowMs = manilaEpoch(hour = 8, minute = 0)
         val middayMs = manilaEpoch(hour = 12, minute = 0)
+        val oddMinuteMs = manilaEpoch(hour = 13, minute = 39)
+
+        // 13:39 rounds cleanly to 2 PM (no ":39" minutes!)
+        ThresholdAlertEvaluator.formatNaturalHour(oddMinuteMs, manilaTz, twelveHour = true) shouldBe "2 PM"
+        ThresholdAlertEvaluator.formatNaturalHourWindow(
+            manilaEpoch(hour = 11, minute = 0),
+            manilaEpoch(hour = 14, minute = 0),
+            manilaTz,
+            twelveHour = true
+        ) shouldBe "11 AM – 2 PM"
+        ThresholdAlertEvaluator.humanModelName("Open-Meteo 15m (MetNet keyless)") shouldBe "Open-Meteo"
 
         val input = ThresholdEvaluationInput(
             locationId = "loc1",
@@ -825,7 +838,7 @@ class ThresholdAlertEvaluatorTest {
                 HourlyAlertPoint(
                     timestampEpochMs = middayMs,
                     uvIndex = 9.2,
-                    usAqi = 110
+                    usAqi = 115
                 )
             )
         )
@@ -835,15 +848,19 @@ class ThresholdAlertEvaluatorTest {
 
         val uv = triggers[ThresholdMetricType.UV]!!
         uv.modelName shouldBe ThresholdAlertRunner.OPEN_METEO_FALLBACK_LABEL
-        ThresholdAlertEvaluator.formatGoogleHeadline(uv, "12:00 PM", manilaTz) shouldBe
-            "High UV (9) around midday"
-        ThresholdAlertEvaluator.formatGoogleSubtitle(uv, "12:00 PM – 1:00 PM") shouldBe
-            "☀️ UV 9.2 · 12:00 PM – 1:00 PM · Santo Tomas"
+        ThresholdAlertEvaluator.formatGoogleHeadline(uv, "12 PM", manilaTz) shouldBe
+            "Very high UV around noon"
+        ThresholdAlertEvaluator.formatGoogleSubtitle(uv, "11 AM – 2 PM") shouldBe
+            "☀️ UV 9 (Very high) · 11 AM – 2 PM · Santo Tomas"
+        ThresholdAlertEvaluator.formatExpandedBody(uv, "11 AM – 2 PM") shouldBe
+            "Open-Meteo: UV 9.2 · 11 AM – 2 PM\nSee full forecast for Santo Tomas"
 
         val aqi = triggers[ThresholdMetricType.AQI]!!
-        ThresholdAlertEvaluator.formatGoogleHeadline(aqi, "12:00 PM", manilaTz) shouldBe
-            "Unhealthy air (AQI 110) expected"
-        ThresholdAlertEvaluator.formatGoogleSubtitle(aqi, "12:00 PM – 1:00 PM") shouldBe
-            "😷 US AQI 110 · NASA GEOS-CF · Santo Tomas"
+        ThresholdAlertEvaluator.formatGoogleHeadline(aqi, "12 PM", manilaTz) shouldBe
+            "Poor air quality expected"
+        ThresholdAlertEvaluator.formatGoogleSubtitle(aqi, "12 PM – 1 PM") shouldBe
+            "😷 AQI 115 (Unhealthy) · Santo Tomas"
+        ThresholdAlertEvaluator.formatExpandedBody(aqi, "12 PM – 1 PM") shouldBe
+            "US AQI 115 · NASA GEOS-CF\nSee full forecast for Santo Tomas"
     }
 }

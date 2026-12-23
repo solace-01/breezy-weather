@@ -76,8 +76,9 @@ import org.breezyweather.common.extensions.toTimezoneSpecificHour
 import org.breezyweather.common.extensions.windowHeightInDp
 import org.breezyweather.domain.settings.SettingsManager
 // --- PERSONAL FORK HOOKUP ---
-import org.breezyweather.personal.ui.common.CachedColorScaleAreaFill
-import org.breezyweather.personal.ui.common.CachedColorScaleLineFill
+import org.breezyweather.personal.ui.common.GpuColorScaleAreaAndLineFill
+import org.breezyweather.personal.ui.common.GuidelineOnlyCartesianMarker
+import org.breezyweather.personal.ui.common.TRANSPARENT_GPU_FAST_PATH_LINE_FILL
 import org.breezyweather.personal.ui.common.rememberCachedCartesianValueFormatter
 import org.breezyweather.personal.ui.common.rememberXSnappedMarkerVisibilityListener
 // --- END PERSONAL FORK HOOKUP ---
@@ -167,42 +168,41 @@ fun BreezyLineChart(
     val labelColor = colorResource(
         if (isLightTheme) R.color.colorTextGrey else R.color.colorTextGrey2nd
     )
-    val marker = rememberDefaultCartesianMarker(
-        label = if (markerFormatter == null) {
-            // TODO: Report upstream to have a way to hide it
-            rememberTextComponent(
-                style = TextStyle(
-                    color = Color.Transparent
-                )
-            )
-        } else {
-            rememberTextComponent(
-                style = TextStyle(
-                    color = Color(context.getThemeColor(com.google.android.material.R.attr.colorOnPrimary)),
-                    textAlign = TextAlign.Center
-                ),
-                background = rememberShapeComponent(
-                    fill = Fill(Color(context.getThemeColor(androidx.appcompat.R.attr.colorPrimary))),
-                    shape = RoundedCornerShape(50),
-                    shadows = listOf(
-                        Shadow(
-                            radius = LABEL_BACKGROUND_SHADOW_RADIUS_DP.dp,
-                            spread = LABEL_BACKGROUND_SHADOW_SPREAD_DP.dp
-                        )
+    val marker = if (markerFormatter == null) {
+        remember(labelColor) { GuidelineOnlyCartesianMarker(labelColor) }
+    } else {
+        rememberDefaultCartesianMarker(
+            label = rememberTextComponent(
+                style = remember(context, isLightTheme) {
+                    TextStyle(
+                        color = Color(context.getThemeColor(com.google.android.material.R.attr.colorOnPrimary)),
+                        textAlign = TextAlign.Center
                     )
+                },
+                background = rememberShapeComponent(
+                    fill = remember(context, isLightTheme) {
+                        Fill(Color(context.getThemeColor(androidx.appcompat.R.attr.colorPrimary)))
+                    },
+                    shape = remember { RoundedCornerShape(50) },
+                    shadows = remember {
+                        listOf(
+                            Shadow(
+                                radius = LABEL_BACKGROUND_SHADOW_RADIUS_DP.dp,
+                                spread = LABEL_BACKGROUND_SHADOW_SPREAD_DP.dp
+                            )
+                        )
+                    }
                 ),
                 padding = Insets(
                     dimensionResource(R.dimen.normal_margin),
                     dimensionResource(R.dimen.small_margin)
                 ),
                 minWidth = TextComponent.MinWidth.fixed(40.dp)
-            )
-        },
-        guideline = rememberLineComponent(fill = Fill(labelColor)),
-        valueFormatter = markerFormatter ?: remember {
-            DefaultCartesianMarker.ValueFormatter.default(colorCode = false)
-        }
-    )
+            ),
+            guideline = rememberLineComponent(fill = remember(labelColor) { Fill(labelColor) }),
+            valueFormatter = markerFormatter
+        )
+    }
 
     // --- PERSONAL FORK HOOKUP ---
     val timeValueFormatter = rememberCachedCartesianValueFormatter(location.timeZone, context.is12Hour) { value ->
@@ -255,13 +255,14 @@ fun BreezyLineChart(
         LineCartesianLayer.LineProvider.series(
             colors.mapIndexed { index, colorList ->
                 LineCartesianLayer.Line(
-                    fill = CachedColorScaleLineFill(colorList, verticalAxisPosition),
+                    fill = TRANSPARENT_GPU_FAST_PATH_LINE_FILL,
                     stroke = lineStroke,
-                    areaFill = if (index == 0) {
-                        CachedColorScaleAreaFill(colorList, verticalAxisPosition, alphaFactor = 0.5f)
-                    } else {
-                        null
-                    }
+                    areaFill = GpuColorScaleAreaAndLineFill(
+                        lineColors = colorList,
+                        verticalAxisPosition = verticalAxisPosition,
+                        drawAreaFill = index == 0,
+                        alphaFactor = 0.5f
+                    )
                 )
             }
         )

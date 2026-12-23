@@ -14,6 +14,7 @@ import breezyweather.domain.weather.wrappers.HalfDayWrapper
 import breezyweather.domain.weather.wrappers.HourlyWrapper
 import breezyweather.domain.weather.wrappers.TemperatureWrapper
 import breezyweather.domain.weather.wrappers.WeatherWrapper
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -29,6 +30,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -46,15 +48,61 @@ import kotlin.math.abs
 class WeatherFallbackEnricher internal constructor(
     private val store: WeatherFallbackStore,
     private val fetcher: suspend (String) -> String,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
+    private data class CachedFallbackPayload(
+        val rawJson: String,
+        val fetchedAtMs: Long,
+    )
+
+    private val responseCache = ConcurrentHashMap<String, CachedFallbackPayload>()
+    private val inFlightRequests = ConcurrentHashMap<String, CompletableDeferred<String>>()
+
+    internal constructor(
+        store: WeatherFallbackStore,
+        fetcher: suspend (String) -> String,
+    ) : this(
+        store = store,
+        fetcher = fetcher,
+        clockMs = { System.currentTimeMillis() }
+    )
+
     @Inject
     constructor(
         okHttpClient: OkHttpClient,
         store: WeatherFallbackStore,
     ) : this(
         store = store,
-        fetcher = createDefaultFetcher(okHttpClient)
+        fetcher = createDefaultFetcher(okHttpClient),
+        clockMs = { System.currentTimeMillis() }
     )
+
+    private suspend fun fetchCoalesced(url: String): String {
+        val now = clockMs()
+        responseCache[url]?.let { cached ->
+            if (now - cached.fetchedAtMs in 0L until CACHE_TTL_MS) {
+                return cached.rawJson
+            }
+        }
+
+        val mine = CompletableDeferred<String>()
+        val existing = inFlightRequests.putIfAbsent(url, mine)
+        if (existing != null) {
+            return existing.await()
+        }
+
+        return try {
+            val fresh = fetcher(url)
+            responseCache[url] = CachedFallbackPayload(fresh, clockMs())
+            mine.complete(fresh)
+            fresh
+        } catch (t: Throwable) {
+            mine.completeExceptionally(t)
+            throw t
+        } finally {
+            inFlightRequests.remove(url, mine)
+        }
+    }
 
     suspend fun enrichIfNeeded(
         location: Location,
@@ -66,7 +114,7 @@ class WeatherFallbackEnricher internal constructor(
             return ensureAirTemperatureFallbackFromFeelsLike(wrapper)
         }
 
-        val nowEpochMs = System.currentTimeMillis()
+        val nowEpochMs = clockMs()
         val missing = detectMissingMetrics(wrapper, nowEpochMs)
         if (missing.isEmpty()) {
             if (freshForecastFetched) {
@@ -84,7 +132,7 @@ class WeatherFallbackEnricher internal constructor(
         )
 
         val fallbackResp = runCatching {
-            val raw = fetcher(url)
+            val raw = fetchCoalesced(url)
             json.decodeFromString(OpenMeteoFallbackResponse.serializer(), raw)
         }.getOrNull() ?: run {
             if (freshForecastFetched) {
@@ -108,6 +156,8 @@ class WeatherFallbackEnricher internal constructor(
     }
 
     companion object {
+        internal const val CACHE_TTL_MS = 60_000L
+
         private val json = Json {
             ignoreUnknownKeys = true
             explicitNulls = false
@@ -351,7 +401,9 @@ class WeatherFallbackEnricher internal constructor(
                 if (currentVars.isNotEmpty()) {
                     append("&current=").append(currentVars.joinToString(","))
                 }
-                append("&timeformat=unixtime&timezone=GMT&forecast_days=").append(clampedDays)
+                // Include past_days=1 so positive-UTC timezones (e.g. Asia/Manila UTC+8) receive
+                // local morning hours (00:00..07:00) on Day 0 instead of falling back to Heat Index.
+                append("&past_days=1&timeformat=unixtime&timezone=GMT&forecast_days=").append(clampedDays)
             }
         }
 
@@ -572,6 +624,7 @@ class WeatherFallbackEnricher internal constructor(
 
             val mergedDaily = mergeDaily(
                 primaryDaily = primary.dailyForecast,
+                mergedHourly = mergedHourly,
                 hourlySlots = hourlySlotsByHourMs.values.toList(),
                 fallbackDaily = fallback.daily,
                 missingMetrics = missingMetrics,
@@ -617,6 +670,7 @@ class WeatherFallbackEnricher internal constructor(
 
         private fun mergeDaily(
             primaryDaily: List<DailyWrapper>?,
+            mergedHourly: List<HourlyWrapper>?,
             hourlySlots: List<FallbackHourSlot>,
             fallbackDaily: OpenMeteoFallbackDaily?,
             missingMetrics: Set<FallbackMetric>,
@@ -628,6 +682,7 @@ class WeatherFallbackEnricher internal constructor(
                 this.timeZone = timeZone
             }
             val slotsByDay = hourlySlots.groupBy { dayFmt.format(Date(it.hourEpochMs)) }
+            val mergedHourlyByDay = mergedHourly.orEmpty().groupBy { dayFmt.format(it.date) }
 
             val dailyMaxTempByKey = mutableMapOf<String, Double>()
             val dailyMinTempByKey = mutableMapOf<String, Double>()
@@ -655,6 +710,7 @@ class WeatherFallbackEnricher internal constructor(
             return primaryDaily.map { day ->
                 val dayKey = dayFmt.format(day.date)
                 val daySlots = slotsByDay[dayKey].orEmpty()
+                val dayMergedHours = mergedHourlyByDay[dayKey].orEmpty()
 
                 val daytimeSlots = ArrayList<FallbackHourSlot>(daySlots.size)
                 val nightSlots = ArrayList<FallbackHourSlot>(daySlots.size)
@@ -667,9 +723,29 @@ class WeatherFallbackEnricher internal constructor(
                     }
                 }
 
-                val dayTemps = daySlots.mapNotNull { it.tempC }
-                val fallbackMaxTemp = dayTemps.maxOrNull() ?: dailyMaxTempByKey[dayKey]
-                val fallbackMinTemp = dayTemps.minOrNull() ?: dailyMinTempByKey[dayKey]
+                val mergedDaytimeTemps = ArrayList<Double>(12)
+                val mergedNightTemps = ArrayList<Double>(12)
+                for (h in dayMergedHours) {
+                    val tempC = h.temperature?.temperature?.inCelsius ?: continue
+                    cal.time = h.date
+                    if (cal.get(Calendar.HOUR_OF_DAY) in 6..17) {
+                        mergedDaytimeTemps.add(tempC)
+                    } else {
+                        mergedNightTemps.add(tempC)
+                    }
+                }
+
+                // Derive daytime high & nighttime low strictly from merged daytime (06..17) and
+                // nighttime (18..05) hourly actual temps so Homepage, Actual tab, and Feels-like
+                // "Actual" readout always report the exact same figure.
+                val fallbackMaxTemp = mergedDaytimeTemps.maxOrNull()
+                    ?: daytimeSlots.mapNotNull { it.tempC }.maxOrNull()
+                    ?: daySlots.mapNotNull { it.tempC }.maxOrNull()
+                    ?: dailyMaxTempByKey[dayKey]
+                val fallbackMinTemp = mergedNightTemps.minOrNull()
+                    ?: nightSlots.mapNotNull { it.tempC }.minOrNull()
+                    ?: dailyMinTempByKey[dayKey]
+                    ?: daySlots.mapNotNull { it.tempC }.minOrNull()
 
                 val newUv = if (day.uV?.index == null && FallbackMetric.UV_INDEX in missingMetrics) {
                     val uvMax = dailyMaxUvByKey[dayKey] ?: daySlots.mapNotNull { it.uv }.maxOrNull()

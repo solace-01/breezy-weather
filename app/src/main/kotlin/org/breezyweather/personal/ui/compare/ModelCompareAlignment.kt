@@ -28,7 +28,30 @@ object CompareModelColorRegistry {
  * weather comparison. Handles arbitrary timezones, DST transitions, and half-hour offsets
  * (such as NASA GEOS-CF `:30` timestamps) by snapping points onto canonical hourly slots.
  */
+/**
+ * Single source-of-truth scrub slot shared by BOTH the top [ScrubReadoutBanner] AND the floating
+ * blue marker pill on [ModelCompareScreen].
+ */
+data class UnifiedCompareScrubSlot(
+    val index: Int,
+    val timestampEpochMs: Long,
+    val formattedTimeLabel: String,
+)
+
 object ModelCompareAlignment {
+
+    fun buildUnifiedCompareScrubSlots(
+        canonicalSlotsMs: List<Long>,
+        formatTime: (Long) -> String,
+    ): List<UnifiedCompareScrubSlot> {
+        return canonicalSlotsMs.mapIndexed { idx, ts ->
+            UnifiedCompareScrubSlot(
+                index = idx,
+                timestampEpochMs = ts,
+                formattedTimeLabel = formatTime(ts)
+            )
+        }
+    }
 
     const val HOUR_MS: Long = 3_600_000L
     const val SNAP_TOLERANCE_MS: Long = 1_800_000L

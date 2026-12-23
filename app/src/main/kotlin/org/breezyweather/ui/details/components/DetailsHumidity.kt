@@ -333,7 +333,7 @@ private fun HumidityChart(
         topAxisItemPlacer = remember(mappedValues) {
             TimeTopAxisItemPlacer(mappedValues.keys.toImmutableList())
         },
-        endAxisValueFormatter = { _, value, _ -> value.percent.formatPercent(context) },
+        endAxisValueFormatter = remember { { _, value, _ -> value.percent.formatPercent(context) } },
         colors = remember {
             persistentListOf(
                 persistentMapOf(
@@ -495,9 +495,11 @@ private fun DewPointChart(
         topAxisItemPlacer = remember(mappedValues) {
             TimeTopAxisItemPlacer(mappedValues.keys.toImmutableList())
         },
-        endAxisValueFormatter = { _, value, _ ->
-            value.toTemperature(temperatureUnit)
-                .formatMeasure(context, temperatureUnit, valueWidth = UnitWidth.NARROW, unitWidth = UnitWidth.NARROW)
+        endAxisValueFormatter = remember(temperatureUnit) {
+            { _, value, _ ->
+                value.toTemperature(temperatureUnit)
+                    .formatMeasure(context, temperatureUnit, valueWidth = UnitWidth.NARROW, unitWidth = UnitWidth.NARROW)
+            }
         },
         colors = remember {
             persistentListOf(

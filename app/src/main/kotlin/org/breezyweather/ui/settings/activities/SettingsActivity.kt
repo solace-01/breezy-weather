@@ -279,7 +279,10 @@ class SettingsActivity : BreezyActivity() {
                     context = this@SettingsActivity,
                     onNavigateBack = { onBack() },
                     hasNotificationPermission = hasNotificationPermission,
-                    postNotificationPermissionEnsurer = { postNotificationPermission(it) }
+                    postNotificationPermissionEnsurer = { postNotificationPermission(it) },
+                    onNavigateToBackgroundUpdates = {
+                        navController.navigate(SettingsScreenRouter.BackgroundUpdates.route)
+                    }
                 )
             }
             composable(SettingsScreenRouter.Widgets.route) {

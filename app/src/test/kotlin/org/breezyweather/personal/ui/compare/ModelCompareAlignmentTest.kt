@@ -17,11 +17,14 @@ import io.mockk.mockk
 import io.reactivex.rxjava3.core.Observable
 import kotlinx.coroutines.test.runTest
 import org.breezyweather.common.source.WeatherSource
+import org.breezyweather.personal.ui.common.ChartScrubHolder
 import org.breezyweather.sources.SourceManager
 import org.breezyweather.unit.temperature.Temperature.Companion.celsius
 import org.junit.jupiter.api.Test
+import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
+import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -320,6 +323,45 @@ class ModelCompareAlignmentTest {
         )
         maxMod shouldBe 8.0
         stepMod shouldBe 2.0
+    }
+
+    @Test
+    fun `unified compare scrub slots guarantee banner time matches floating marker pill for every index`() {
+        val tz = TimeZone.getTimeZone("Asia/Manila")
+        val nowMs = epochMs(tz, 2026, Calendar.DECEMBER, 23, 10, 35)
+        val windowStart = ModelCompareAlignment.computeWindowStartMs(nowMs, tz)
+        val fmt = SimpleDateFormat("HH:mm", Locale.US).apply { timeZone = tz }
+        val formatTime: (Long) -> String = { ts -> fmt.format(Date(ts)) }
+
+        for (horizonHours in listOf(24, 48)) {
+            val canonicalSlots = ModelCompareAlignment.buildCanonicalSlots(windowStart, horizonHours)
+            val unifiedSlots = ModelCompareAlignment.buildUnifiedCompareScrubSlots(canonicalSlots, formatTime)
+            unifiedSlots shouldHaveSize horizonHours
+
+            val timestamps = unifiedSlots.map { it.timestampEpochMs }
+            val indexByTimestamp = timestamps.withIndex().associate { it.value to it.index }
+            val scrubHolder = ChartScrubHolder()
+
+            for (expectedIdx in unifiedSlots.indices) {
+                val slotTs = timestamps[expectedIdx]
+                // Verify both exact X and +/- 15 min scrubbed X snap identically
+                for (probeX in listOf(slotTs, slotTs + 15L * 60_000L, slotTs - 15L * 60_000L)) {
+                    val snappedIdx = scrubHolder.syncFromRawX(
+                        rawX = probeX,
+                        timestamps = timestamps,
+                        indexByTimestamp = indexByTimestamp
+                    )
+                    snappedIdx shouldBe expectedIdx
+                    scrubHolder.activeIndex shouldBe expectedIdx
+
+                    val bannerSlot = unifiedSlots[scrubHolder.activeIndex]
+                    val pillSlot = unifiedSlots[snappedIdx]
+                    bannerSlot.timestampEpochMs shouldBe slotTs
+                    bannerSlot.formattedTimeLabel shouldBe pillSlot.formattedTimeLabel
+                    bannerSlot.formattedTimeLabel shouldBe formatTime(slotTs)
+                }
+            }
+        }
     }
 
     private fun epochMs(

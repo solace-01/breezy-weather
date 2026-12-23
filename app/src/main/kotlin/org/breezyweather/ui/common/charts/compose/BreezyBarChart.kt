@@ -67,6 +67,7 @@ import org.breezyweather.common.extensions.toTimezoneSpecificHour
 import org.breezyweather.common.extensions.windowHeightInDp
 import org.breezyweather.domain.settings.SettingsManager
 // --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.personal.ui.common.GuidelineOnlyCartesianMarker
 import org.breezyweather.personal.ui.common.rememberCachedCartesianValueFormatter
 import org.breezyweather.personal.ui.common.rememberXSnappedMarkerVisibilityListener
 // --- END PERSONAL FORK HOOKUP ---
@@ -123,56 +124,93 @@ fun BreezyBarChart(
     val dedupedMarkerListener = rememberXSnappedMarkerVisibilityListener(markerVisibilityListener)
     // --- END PERSONAL FORK HOOKUP ---
 
-    val lineColor = Color(context.getThemeColor(com.google.android.material.R.attr.colorOutline))
+    val isLightTheme = ThemeManager.isLightTheme(context, location)
+    val lineColor = remember(context, isLightTheme) {
+        Color(context.getThemeColor(com.google.android.material.R.attr.colorOutline))
+    }
     val labelColor = colorResource(
-        if (ThemeManager.isLightTheme(context, location)) {
+        if (isLightTheme) {
             R.color.colorTextGrey
         } else {
             R.color.colorTextGrey2nd
         }
     )
-    val marker = rememberDefaultCartesianMarker(
-        label = if (markerFormatter == null) {
-            // TODO: Report upstream to have a way to hide it
-            rememberTextComponent(
-                style = TextStyle(
-                    color = Color.Transparent
-                )
-            )
-        } else {
-            rememberTextComponent(
-                style = TextStyle(
-                    color = Color(
-                        context.getThemeColor(com.google.android.material.R.attr.colorOnPrimary)
-                    ),
-                    textAlign = TextAlign.Center
-                ),
-                background = rememberShapeComponent(
-                    fill = Fill(Color(context.getThemeColor(androidx.appcompat.R.attr.colorPrimary))),
-                    shape = RoundedCornerShape(50),
-                    shadows = listOf(
-                        Shadow(
-                            radius = LABEL_BACKGROUND_SHADOW_RADIUS_DP.dp,
-                            spread = LABEL_BACKGROUND_SHADOW_SPREAD_DP.dp
-                        )
+    val marker = if (markerFormatter == null) {
+        remember(labelColor) { GuidelineOnlyCartesianMarker(labelColor) }
+    } else {
+        rememberDefaultCartesianMarker(
+            label = rememberTextComponent(
+                style = remember(context, isLightTheme) {
+                    TextStyle(
+                        color = Color(
+                            context.getThemeColor(com.google.android.material.R.attr.colorOnPrimary)
+                        ),
+                        textAlign = TextAlign.Center
                     )
+                },
+                background = rememberShapeComponent(
+                    fill = remember(context, isLightTheme) {
+                        Fill(Color(context.getThemeColor(androidx.appcompat.R.attr.colorPrimary)))
+                    },
+                    shape = remember { RoundedCornerShape(50) },
+                    shadows = remember {
+                        listOf(
+                            Shadow(
+                                radius = LABEL_BACKGROUND_SHADOW_RADIUS_DP.dp,
+                                spread = LABEL_BACKGROUND_SHADOW_SPREAD_DP.dp
+                            )
+                        )
+                    }
                 ),
                 padding = Insets(
                     dimensionResource(R.dimen.normal_margin),
                     dimensionResource(R.dimen.small_margin)
                 ),
                 minWidth = TextComponent.MinWidth.fixed(40.dp)
-            )
-        },
-        guideline = rememberLineComponent(fill = Fill(labelColor)),
-        valueFormatter = markerFormatter ?: remember {
-            DefaultCartesianMarker.ValueFormatter.default(colorCode = false)
-        }
-    )
+            ),
+            guideline = rememberLineComponent(fill = remember(labelColor) { Fill(labelColor) }),
+            valueFormatter = markerFormatter
+        )
+    }
 
     // --- PERSONAL FORK HOOKUP ---
     val timeValueFormatter = rememberCachedCartesianValueFormatter(location.timeZone, context.is12Hour) { value ->
         Date(value.toLong()).getFormattedTime(location, context, context.is12Hour)
+    }
+    val cachedEndAxisValueFormatter = remember(endAxisValueFormatter) {
+        val cache = HashMap<Double, String>(64)
+        CartesianValueFormatter { ctx, value, pos ->
+            if (!value.isFinite()) return@CartesianValueFormatter ""
+            cache[value]?.let { return@CartesianValueFormatter it }
+            if (cache.size >= 256) cache.clear()
+            endAxisValueFormatter.format(ctx, value, pos).toString().also { cache[value] = it }
+        }
+    }
+    val lineFillObj = remember(lineColor) { Fill(lineColor) }
+    val labelTextStyle = remember(labelColor) { TextStyle(color = labelColor) }
+    val axisLine = rememberAxisLineComponent(fill = lineFillObj)
+    val axisLabel = rememberAxisLabelComponent(style = labelTextStyle)
+    val axisTick = rememberAxisTickComponent(fill = lineFillObj)
+    val axisGuideline = rememberAxisGuidelineComponent(fill = lineFillObj)
+    val bottomAxisItemPlacer = remember(startingDate, location.timeZone) {
+        TimeHorizontalAxisItemPlacer(startingDate, location.timeZone)
+    }
+    val trendLineComponent = rememberLineComponent(fill = lineFillObj)
+    val trendLabelComponent = rememberTextComponent(style = labelTextStyle)
+    val decorations = remember(isTrendHorizontalLinesEnabled, trendHorizontalLines, trendLineComponent, trendLabelComponent) {
+        if (isTrendHorizontalLinesEnabled) {
+            trendHorizontalLines.entries.map { line ->
+                HorizontalLine(
+                    y = { line.key },
+                    verticalLabelPosition = Position.Vertical.Bottom,
+                    line = trendLineComponent,
+                    labelComponent = trendLabelComponent,
+                    label = { line.value }
+                )
+            }
+        } else {
+            emptyList()
+        }
     }
     // --- END PERSONAL FORK HOOKUP ---
 
@@ -189,36 +227,22 @@ fun BreezyBarChart(
                 rangeProvider = cartesianLayerRangeProvider
             ),
             endAxis = VerticalAxis.rememberEnd(
-                line = rememberAxisLineComponent(fill = Fill(lineColor)),
-                label = rememberAxisLabelComponent(style = TextStyle(color = labelColor)),
-                valueFormatter = endAxisValueFormatter,
-                tick = rememberAxisTickComponent(fill = Fill(lineColor)),
-                guideline = rememberAxisGuidelineComponent(fill = Fill(lineColor)),
+                line = axisLine,
+                label = axisLabel,
+                valueFormatter = cachedEndAxisValueFormatter,
+                tick = axisTick,
+                guideline = axisGuideline,
                 itemPlacer = endAxisItemPlacer
             ),
             bottomAxis = HorizontalAxis.rememberBottom(
-                line = rememberAxisLineComponent(fill = Fill(lineColor)),
-                label = rememberAxisLabelComponent(style = TextStyle(color = labelColor)),
+                line = axisLine,
+                label = axisLabel,
                 valueFormatter = timeValueFormatter,
-                tick = rememberAxisTickComponent(fill = Fill(lineColor)),
-                guideline = rememberAxisGuidelineComponent(fill = Fill(lineColor)),
-                itemPlacer = remember {
-                    TimeHorizontalAxisItemPlacer(startingDate, location.timeZone)
-                }
+                tick = axisTick,
+                guideline = axisGuideline,
+                itemPlacer = bottomAxisItemPlacer
             ),
-            decorations = if (isTrendHorizontalLinesEnabled) {
-                trendHorizontalLines.entries.map { line ->
-                    HorizontalLine(
-                        y = { line.key },
-                        verticalLabelPosition = Position.Vertical.Bottom,
-                        line = rememberLineComponent(fill = Fill(lineColor)),
-                        labelComponent = rememberTextComponent(style = TextStyle(color = labelColor)),
-                        label = { line.value }
-                    )
-                }
-            } else {
-                emptyList()
-            },
+            decorations = decorations,
             marker = marker,
             markerVisibilityListener = dedupedMarkerListener,
             markerController = CartesianMarkerController.rememberShowOnPress(consumeMoveEvents = true)

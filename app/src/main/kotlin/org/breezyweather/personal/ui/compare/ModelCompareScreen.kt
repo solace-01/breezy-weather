@@ -627,6 +627,22 @@ private fun ComparisonChartCard(
         drawableSeries.isNotEmpty() && snapshot.windowEndMs > snapshot.windowStartMs
     }
 
+    val is12Hour = context.is12Hour
+    val unifiedCompareSlots = remember(snapshot.canonicalSlotsMs, location, horizon, is12Hour) {
+        ModelCompareAlignment.buildUnifiedCompareScrubSlots(snapshot.canonicalSlotsMs) { ts ->
+            val d = Date(ts)
+            if (horizon == CompareHorizon.HOURS_48) {
+                "${d.getWeek(location, context)} · ${d.getFormattedTime(location, context, is12Hour)}"
+            } else {
+                d.getFormattedTime(location, context, is12Hour)
+            }
+        }
+    }
+    val slotIndexByTimestamp = remember(snapshot.canonicalSlotsMs) {
+        HashMap<Long, Int>(snapshot.canonicalSlotsMs.size).apply {
+            snapshot.canonicalSlotsMs.forEachIndexed { idx, ts -> putIfAbsent(ts, idx) }
+        }
+    }
     val scrubHolder = rememberChartScrubHolder(snapshot)
 
     Surface(
@@ -640,9 +656,7 @@ private fun ComparisonChartCard(
                 .padding(14.dp)
         ) {
             ScrubReadoutBanner(
-                location = location,
-                horizon = horizon,
-                canonicalSlotsMs = snapshot.canonicalSlotsMs,
+                unifiedSlots = unifiedCompareSlots,
                 scrubHolder = scrubHolder,
                 activeSeries = activeSeries,
                 palette = palette,
@@ -734,18 +748,6 @@ private fun ComparisonChartCard(
                     scrubHolder = scrubHolder
                 )
 
-                val is12Hour = context.is12Hour
-                val slotMarkerLabels = remember(snapshot.canonicalSlotsMs, location, horizon, is12Hour) {
-                    snapshot.canonicalSlotsMs.map { ts ->
-                        val d = Date(ts)
-                        if (horizon == CompareHorizon.HOURS_48) {
-                            "${d.getWeek(location, context)} · ${d.getFormattedTime(location, context, is12Hour)}"
-                        } else {
-                            d.getFormattedTime(location, context, is12Hour)
-                        }
-                    }
-                }
-
                 val timeValueFormatter = rememberCachedCartesianValueFormatter(location.timeZone, horizon, is12Hour) { value ->
                     val date = Date(value.toLong())
                     if (horizon == CompareHorizon.HOURS_48) {
@@ -787,12 +789,21 @@ private fun ComparisonChartCard(
                         minWidth = TextComponent.MinWidth.fixed(40.dp)
                     ),
                     guideline = rememberLineComponent(fill = remember(labelColor) { Fill(labelColor) }),
-                    valueFormatter = remember(snapshot.canonicalSlotsMs, slotMarkerLabels) {
+                    valueFormatter = remember(
+                        scrubHolder,
+                        snapshot.canonicalSlotsMs,
+                        slotIndexByTimestamp,
+                        unifiedCompareSlots
+                    ) {
                         DefaultCartesianMarker.ValueFormatter { _, targets ->
                             val x = targets.firstOrNull()?.x?.takeIf { it.isFinite() }?.toLong()
                                 ?: return@ValueFormatter ""
-                            val idx = snapTimestampToIndex(snapshot.canonicalSlotsMs, x)
-                            slotMarkerLabels.getOrNull(idx) ?: ""
+                            val idx = scrubHolder.syncFromRawX(
+                                rawX = x,
+                                timestamps = snapshot.canonicalSlotsMs,
+                                indexByTimestamp = slotIndexByTimestamp
+                            )
+                            unifiedCompareSlots.getOrNull(idx)?.formattedTimeLabel ?: ""
                         }
                     }
                 )
@@ -933,19 +944,16 @@ private fun ComparisonChartCard(
 
 @Composable
 private fun ScrubReadoutBanner(
-    location: Location,
-    horizon: CompareHorizon,
-    canonicalSlotsMs: List<Long>,
+    unifiedSlots: List<UnifiedCompareScrubSlot>,
     scrubHolder: ChartScrubHolder,
     activeSeries: List<AlignedModelSeries>,
     palette: List<Color>,
     convert: (Double) -> Double,
     formatDisplayValue: (Double) -> String,
 ) {
-    val context = LocalContext.current
     val activeIdx = scrubHolder.activeIndex
-    val scrubbedSlotMs = canonicalSlotsMs.getOrNull(activeIdx)
-    if (scrubbedSlotMs == null) {
+    val activeSlot = unifiedSlots.getOrNull(activeIdx)
+    if (activeSlot == null) {
         Text(
             text = stringResource(R.string.personal_compare_scrub_hint),
             style = MaterialTheme.typography.bodySmall,
@@ -954,12 +962,8 @@ private fun ScrubReadoutBanner(
         return
     }
 
-    val d = Date(scrubbedSlotMs)
-    val header = if (horizon == CompareHorizon.HOURS_48) {
-        "${d.getWeek(location, context)} · ${d.getFormattedTime(location, context, context.is12Hour)}"
-    } else {
-        d.getFormattedTime(location, context, context.is12Hour)
-    }
+    val scrubbedSlotMs = activeSlot.timestampEpochMs
+    val header = activeSlot.formattedTimeLabel
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(

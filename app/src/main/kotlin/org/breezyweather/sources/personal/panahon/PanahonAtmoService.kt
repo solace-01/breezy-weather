@@ -32,16 +32,20 @@ import retrofit2.adapter.rxjava3.RxJava3CallAdapterFactory
 import java.io.IOException
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Named
+import javax.inject.Singleton
 
 /**
  * Zero-config PAGASA PANaHON (Atmo AI / ECMWF) weather source.
  * By default fetches directly from `https://panahon.gov.ph/` with an automatic on-device session
  * and CSRF handshake; optionally supports an Option B proxy URL override in settings.
  */
+@Singleton
 class PanahonAtmoService @Inject constructor(
     @ApplicationContext context: Context,
     okHttpClient: OkHttpClient,
@@ -138,10 +142,19 @@ class PanahonAtmoService @Inject constructor(
         val fetchedAtMs: Long,
     )
 
+    private data class CachedProxyForecast(
+        val response: org.breezyweather.sources.personal.panahon.json.PanahonAtmoResponse,
+        val fetchedAtMs: Long,
+    )
+
     @Volatile
     private var cachedSession: CachedSession? = null
     private val sessionLock = Any()
     private val rawForecastCache = ConcurrentHashMap<String, CachedRawForecast>()
+    private val inFlightDirectFetches = ConcurrentHashMap<String, CompletableFuture<String>>()
+    private val proxyForecastCache = ConcurrentHashMap<String, CachedProxyForecast>()
+    private val inFlightProxyFetches =
+        ConcurrentHashMap<String, CompletableFuture<org.breezyweather.sources.personal.panahon.json.PanahonAtmoResponse>>()
 
     @Volatile
     private var cachedApiPair: Pair<String, PanahonAtmoApi>? = null
@@ -214,20 +227,32 @@ class PanahonAtmoService @Inject constructor(
         }
 
         val proxyKey = getProxyKeyOrDefault().ifBlank { null }
+        val cacheKey = buildForecastCacheKey(location.latitude, location.longitude, activeModel)
 
-        return api.getForecast(
-            lat = location.latitude,
-            lon = location.longitude,
-            model = activeModel,
-            proxyKey = proxyKey
-        ).subscribeOn(Schedulers.io()).map { response ->
+        return Observable.fromCallable {
+            val response = coalesceWithCache(
+                cacheKey = "$proxyBaseUrl|$cacheKey",
+                cache = proxyForecastCache,
+                inFlight = inFlightProxyFetches,
+                ttlMs = FORECAST_CACHE_TTL_MS,
+                extractValue = { it.response },
+                extractTimestamp = { it.fetchedAtMs },
+                wrapValue = { value, ts -> CachedProxyForecast(value, ts) }
+            ) {
+                api.getForecast(
+                    lat = location.latitude,
+                    lon = location.longitude,
+                    model = activeModel,
+                    proxyKey = proxyKey
+                ).blockingFirst()
+            }
             val converted = PanahonAtmoConverter.convert(
                 response = response,
                 timeZone = location.timeZone,
                 synthesizeAirTempFromHeatIndex = false
             )
             filterRequestedFeatures(converted, requestedFeatures)
-        }.onErrorResumeNext { error ->
+        }.subscribeOn(Schedulers.io()).onErrorResumeNext { error ->
             Observable.just(
                 WeatherWrapper(
                     failedFeatures = requestedFeatures.associateWith { error }
@@ -267,31 +292,31 @@ class PanahonAtmoService @Inject constructor(
         longitude: Double,
         model: String,
     ): String {
-        val cacheKey = String.format(Locale.US, "%.2f_%.2f_%s", latitude, longitude, model)
-        val now = System.currentTimeMillis()
-        rawForecastCache[cacheKey]?.let { cached ->
-            if (now - cached.fetchedAtMs in 0L until FORECAST_CACHE_TTL_MS) {
-                return cached.rawJson
+        val cacheKey = buildForecastCacheKey(latitude, longitude, model)
+        return coalesceWithCache(
+            cacheKey = cacheKey,
+            cache = rawForecastCache,
+            inFlight = inFlightDirectFetches,
+            ttlMs = FORECAST_CACHE_TTL_MS,
+            extractValue = { it.rawJson },
+            extractTimestamp = { it.fetchedAtMs },
+            wrapValue = { value, ts -> CachedRawForecast(value, ts) }
+        ) {
+            val firstMeta = ensureSession(forceRefresh = false)
+            val firstAttempt = executeDirectForecast(latitude, longitude, model, firstMeta)
+            if (firstAttempt.isSuccess) {
+                firstAttempt.getOrThrow()
+            } else {
+                val err = firstAttempt.exceptionOrNull()
+                if (err is SessionRejectedException) {
+                    invalidateSession()
+                    val refreshedMeta = ensureSession(forceRefresh = true)
+                    executeDirectForecast(latitude, longitude, model, refreshedMeta).getOrThrow()
+                } else {
+                    throw err ?: IOException("PANaHON direct fetch failed")
+                }
             }
         }
-
-        val firstMeta = ensureSession(forceRefresh = false)
-        val firstAttempt = executeDirectForecast(latitude, longitude, model, firstMeta)
-        if (firstAttempt.isSuccess) {
-            return firstAttempt.getOrThrow().also {
-                rawForecastCache[cacheKey] = CachedRawForecast(it, System.currentTimeMillis())
-            }
-        }
-
-        val err = firstAttempt.exceptionOrNull()
-        if (err is SessionRejectedException) {
-            invalidateSession()
-            val refreshedMeta = ensureSession(forceRefresh = true)
-            return executeDirectForecast(latitude, longitude, model, refreshedMeta).getOrThrow().also {
-                rawForecastCache[cacheKey] = CachedRawForecast(it, System.currentTimeMillis())
-            }
-        }
-        throw err ?: IOException("PANaHON direct fetch failed")
     }
 
     private fun ensureSession(forceRefresh: Boolean): PanahonSessionMeta {
@@ -521,11 +546,62 @@ class PanahonAtmoService @Inject constructor(
         private const val BROWSER_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
         private const val SESSION_TTL_MS = 45L * 60L * 1000L
-        private const val FORECAST_CACHE_TTL_MS = 30_000L
+        internal const val FORECAST_CACHE_TTL_MS = 60_000L
         private const val DEFAULT_MODEL = "atmo"
         private const val MODEL_ECMWF = "ecmwf"
         private val VALID_MODELS = setOf(DEFAULT_MODEL, MODEL_ECMWF)
         private val HTTPS_URL_REGEX = Regex("^https://[^\\s]+$")
+
+        internal fun buildForecastCacheKey(
+            latitude: Double,
+            longitude: Double,
+            model: String,
+        ): String = String.format(Locale.US, "%.2f_%.2f_%s", latitude, longitude, model)
+
+        /**
+         * Coalesces concurrent in-flight fetches for the same [cacheKey] into a single upstream
+         * HTTP request and serves subsequent calls within [ttlMs] directly from memory.
+         */
+        internal fun <V, C> coalesceWithCache(
+            cacheKey: String,
+            cache: ConcurrentHashMap<String, C>,
+            inFlight: ConcurrentHashMap<String, CompletableFuture<V>>,
+            ttlMs: Long = FORECAST_CACHE_TTL_MS,
+            clockMs: () -> Long = { System.currentTimeMillis() },
+            extractValue: (C) -> V,
+            extractTimestamp: (C) -> Long,
+            wrapValue: (V, Long) -> C,
+            fetcher: () -> V,
+        ): V {
+            val now = clockMs()
+            cache[cacheKey]?.let { cached ->
+                if (now - extractTimestamp(cached) in 0L until ttlMs) {
+                    return extractValue(cached)
+                }
+            }
+
+            val mine = CompletableFuture<V>()
+            val existing = inFlight.putIfAbsent(cacheKey, mine)
+            if (existing != null) {
+                return try {
+                    existing.get()
+                } catch (e: ExecutionException) {
+                    throw e.cause ?: e
+                }
+            }
+
+            return try {
+                val fresh = fetcher()
+                cache[cacheKey] = wrapValue(fresh, clockMs())
+                mine.complete(fresh)
+                fresh
+            } catch (t: Throwable) {
+                mine.completeExceptionally(t)
+                throw t
+            } finally {
+                inFlight.remove(cacheKey, mine)
+            }
+        }
 
         internal fun isPhilippinesLocation(location: Location): Boolean {
             return location.countryCode.equals("PH", ignoreCase = true) ||

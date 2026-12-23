@@ -37,6 +37,19 @@ data class SpreadDaySeries(
 )
 
 /**
+ * Single source-of-truth scrub slot shared by BOTH the top [SpreadReadoutCard] AND the floating
+ * blue marker pill on [EnsembleUncertaintyChart]. Both UI surfaces read [timestampEpochMs] and
+ * [headlineValue] from the exact same slot index so they can never disagree.
+ */
+data class UnifiedSpreadScrubSlot(
+    val index: Int,
+    val timestampEpochMs: Long,
+    val primaryValue: Double?,
+    val ensembleStats: PercentileStats,
+    val headlineValue: Double,
+)
+
+/**
  * Pure JVM helper for slicing cached ensemble percentile distributions to a specific chart day
  * window, aligning active deterministic model lines (Mode B), and converting values into the
  * user's selected display unit.
@@ -236,25 +249,69 @@ object EnsembleSpreadExtractor {
         )
     }
 
+    /**
+     * Builds the canonical, sorted list of scrub slots for a [SpreadDaySeries].
+     *
+     * In Mode B overlay, uses the primary model's exact hourly timestamps paired with the nearest
+     * ensemble percentile snapshot (never dropping slots on 3-hourly or 6-hourly ensemble days),
+     * so both the floating blue marker pill and the top readout card always display the exact same
+     * timestamp and headline value for every index.
+     */
+    fun buildUnifiedScrubSlots(
+        series: SpreadDaySeries,
+        isOverlayMode: Boolean,
+    ): List<UnifiedSpreadScrubSlot> {
+        if (series.points.isEmpty()) return emptyList()
+
+        if (isOverlayMode && series.primaryPoints.isNotEmpty()) {
+            return series.primaryPoints.mapIndexed { idx, primaryPt ->
+                val nearestEnsemble = series.points.minBy {
+                    abs(it.timestampEpochMs - primaryPt.timestampEpochMs)
+                }
+                UnifiedSpreadScrubSlot(
+                    index = idx,
+                    timestampEpochMs = primaryPt.timestampEpochMs,
+                    primaryValue = primaryPt.value,
+                    ensembleStats = nearestEnsemble.stats,
+                    headlineValue = primaryPt.value
+                )
+            }
+        }
+
+        return series.points.mapIndexed { idx, spreadPt ->
+            UnifiedSpreadScrubSlot(
+                index = idx,
+                timestampEpochMs = spreadPt.timestampEpochMs,
+                primaryValue = null,
+                ensembleStats = spreadPt.stats,
+                headlineValue = spreadPt.stats.mean
+            )
+        }
+    }
+
+    /**
+     * Formats the exact floating marker pill label (`"<time> · <value>"`) from a unified slot so
+     * tests and UI both verify 1:1 parity with the top summary readout card.
+     */
+    fun formatUnifiedPillLabel(
+        slot: UnifiedSpreadScrubSlot,
+        formatTime: (Long) -> String,
+        formatValue: (Double) -> String,
+    ): String {
+        return "${formatTime(slot.timestampEpochMs)} · ${formatValue(slot.headlineValue)}"
+    }
+
     fun resolveMarkerDisplayValue(
         series: SpreadDaySeries,
         targetX: Long,
         isOverlayMode: Boolean,
         toleranceMs: Long = 90L * 60_000L,
     ): Pair<Long, Double>? {
-        if (isOverlayMode) {
-            val primaryPt = series.primaryPoints
-                .minByOrNull { abs(it.timestampEpochMs - targetX) }
-                ?.takeIf { abs(it.timestampEpochMs - targetX) <= toleranceMs }
-            if (primaryPt != null) {
-                return primaryPt.timestampEpochMs to primaryPt.value
-            }
-        }
-        val spreadPt = series.points
-            .minByOrNull { abs(it.timestampEpochMs - targetX) }
-            ?.takeIf { abs(it.timestampEpochMs - targetX) <= toleranceMs }
-            ?: return null
-        return spreadPt.timestampEpochMs to spreadPt.stats.mean
+        val slots = buildUnifiedScrubSlots(series, isOverlayMode)
+        if (slots.isEmpty()) return null
+        val nearest = slots.minByOrNull { abs(it.timestampEpochMs - targetX) } ?: return null
+        if (abs(nearest.timestampEpochMs - targetX) > toleranceMs) return null
+        return nearest.timestampEpochMs to nearest.headlineValue
     }
 
     /**

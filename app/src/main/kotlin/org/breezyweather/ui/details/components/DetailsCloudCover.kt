@@ -288,7 +288,7 @@ private fun CloudCoverChart(
         modelProducer = modelProducer,
         theDay = daily.date,
         maxY = 100.0,
-        endAxisValueFormatter = { _, value, _ -> value.percent.formatPercent(context) },
+        endAxisValueFormatter = remember { { _, value, _ -> value.percent.formatPercent(context) } },
         colors = remember {
             persistentListOf(
                 persistentMapOf(

@@ -24,6 +24,11 @@ import retrofit2.adapter.rxjava3.RxJava3CallAdapterFactory
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import okhttp3.MediaType.Companion.toMediaType
 import java.util.TimeZone
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 class PanahonAtmoConverterTest {
 
@@ -348,5 +353,83 @@ class PanahonAtmoConverterTest {
         )
         service.isFeatureSupportedForLocation(tokyo, SourceFeature.FORECAST) shouldBe false
         service.getFeaturePriorityForLocation(tokyo, SourceFeature.FORECAST) shouldBe PRIORITY_NONE
+    }
+
+    @Test
+    fun `coalesceWithCache collapses 3 concurrent slot fetches into 1 HTTP call and serves 60s TTL cache`() {
+        val cache = ConcurrentHashMap<String, Pair<String, Long>>()
+        val inFlight = ConcurrentHashMap<String, CompletableFuture<String>>()
+        val fetchCount = AtomicInteger(0)
+        val startedLatch = CountDownLatch(1)
+        val releaseLatch = CountDownLatch(1)
+        var nowMs = 1_000_000L
+
+        val pool = Executors.newFixedThreadPool(3)
+        try {
+            val futures = (1..3).map {
+                pool.submit<String> {
+                    PanahonAtmoService.coalesceWithCache(
+                        cacheKey = "14.11_121.14_atmo",
+                        cache = cache,
+                        inFlight = inFlight,
+                        ttlMs = PanahonAtmoService.FORECAST_CACHE_TTL_MS,
+                        clockMs = { nowMs },
+                        extractValue = { it.first },
+                        extractTimestamp = { it.second },
+                        wrapValue = { v, ts -> v to ts }
+                    ) {
+                        fetchCount.incrementAndGet()
+                        startedLatch.countDown()
+                        releaseLatch.await()
+                        "{\"success\":true}"
+                    }
+                }
+            }
+            startedLatch.await()
+            Thread.sleep(30)
+            releaseLatch.countDown()
+
+            val results = futures.map { it.get() }
+            results shouldBe listOf("{\"success\":true}", "{\"success\":true}", "{\"success\":true}")
+            fetchCount.get() shouldBe 1
+
+            // Within 60s TTL -> still served from cache
+            nowMs += 45_000L
+            val cachedRes = PanahonAtmoService.coalesceWithCache(
+                cacheKey = "14.11_121.14_atmo",
+                cache = cache,
+                inFlight = inFlight,
+                ttlMs = PanahonAtmoService.FORECAST_CACHE_TTL_MS,
+                clockMs = { nowMs },
+                extractValue = { it.first },
+                extractTimestamp = { it.second },
+                wrapValue = { v, ts -> v to ts }
+            ) {
+                fetchCount.incrementAndGet()
+                "{\"success\":true,\"v\":2}"
+            }
+            cachedRes shouldBe "{\"success\":true}"
+            fetchCount.get() shouldBe 1
+
+            // Past 60s TTL -> fetches fresh
+            nowMs += 20_000L
+            val freshRes = PanahonAtmoService.coalesceWithCache(
+                cacheKey = "14.11_121.14_atmo",
+                cache = cache,
+                inFlight = inFlight,
+                ttlMs = PanahonAtmoService.FORECAST_CACHE_TTL_MS,
+                clockMs = { nowMs },
+                extractValue = { it.first },
+                extractTimestamp = { it.second },
+                wrapValue = { v, ts -> v to ts }
+            ) {
+                fetchCount.incrementAndGet()
+                "{\"success\":true,\"v\":2}"
+            }
+            freshRes shouldBe "{\"success\":true,\"v\":2}"
+            fetchCount.get() shouldBe 2
+        } finally {
+            pool.shutdownNow()
+        }
     }
 }

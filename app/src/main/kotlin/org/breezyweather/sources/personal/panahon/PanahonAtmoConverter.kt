@@ -176,8 +176,11 @@ object PanahonAtmoConverter {
             }
         }
 
-        forEachEntry(listOf("temperature", "temp", "air_temperature")) { rawMs, hourMs, isExact, value ->
-            val d = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() } ?: return@forEachEntry
+        forEachEntry(
+            listOf("temperature", "temp", "air_temperature", "temperature_2m", "t2m", "tmp", "air_temp")
+        ) { rawMs, hourMs, isExact, value ->
+            val raw = (value as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() } ?: return@forEachEntry
+            val d = if (raw > 150.0) raw - 273.15 else raw
             rawSlotsByMs[rawMs]?.tempC = d
             val slot = slotsByHourMs[hourMs] ?: return@forEachEntry
             if (isExact || slot.tempC == null) {
@@ -655,13 +658,17 @@ object PanahonAtmoConverter {
             val dayHours = actualDayHours.ifEmpty { hours }
             val nightHours = actualNightHours.ifEmpty { hours }
 
-            val temps = hours.mapNotNull { it.temperature?.temperature?.inCelsius }
-            val maxTemp = temps.maxOrNull()
-            val minTemp = temps.minOrNull()
+            val dayTemps = dayHours.mapNotNull { it.temperature?.temperature?.inCelsius }
+            val nightTemps = nightHours.mapNotNull { it.temperature?.temperature?.inCelsius }
+            val allTemps = hours.mapNotNull { it.temperature?.temperature?.inCelsius }
+            val maxTemp = dayTemps.maxOrNull() ?: allTemps.maxOrNull()
+            val minTemp = nightTemps.minOrNull() ?: allTemps.minOrNull()
 
-            val feelsLikes = hours.mapNotNull { it.temperature?.feelsLike?.inCelsius }
-            val maxFeelsLike = feelsLikes.maxOrNull()
-            val minFeelsLike = feelsLikes.minOrNull()
+            val dayFeelsLikes = dayHours.mapNotNull { it.temperature?.feelsLike?.inCelsius }
+            val nightFeelsLikes = nightHours.mapNotNull { it.temperature?.feelsLike?.inCelsius }
+            val allFeelsLikes = hours.mapNotNull { it.temperature?.feelsLike?.inCelsius }
+            val maxFeelsLike = dayFeelsLikes.maxOrNull() ?: allFeelsLikes.maxOrNull()
+            val minFeelsLike = nightFeelsLikes.minOrNull() ?: allFeelsLikes.minOrNull()
 
             val dayRainMm = actualDayHours.mapNotNull { it.precipitation?.total?.inMillimeters }
                 .takeIf { it.isNotEmpty() }

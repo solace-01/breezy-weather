@@ -39,6 +39,7 @@ import org.breezyweather.remoteviews.Notifications
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileReader
+import java.util.concurrent.Executors
 import javax.inject.Inject
 
 @HiltAndroidApp
@@ -49,19 +50,26 @@ class BreezyWeather : Application(), Configuration.Provider {
         lateinit var instance: BreezyWeather
             private set
 
-        fun getProcessName() = try {
-            val file = File("/proc/" + Process.myPid() + "/" + "cmdline")
-            val mBufferedReader = BufferedReader(FileReader(file))
-            val processName = mBufferedReader.readLine().trim {
-                it <= ' '
+        fun getProcessName(): String? {
+            // --- PERSONAL FORK HOOKUP ---
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                return Application.getProcessName()
             }
-            mBufferedReader.close()
+            // --- END PERSONAL FORK HOOKUP ---
+            return try {
+                val file = File("/proc/" + Process.myPid() + "/" + "cmdline")
+                val mBufferedReader = BufferedReader(FileReader(file))
+                val processName = mBufferedReader.readLine().trim {
+                    it <= ' '
+                }
+                mBufferedReader.close()
 
-            processName
-        } catch (e: Exception) {
-            e.printStackTrace()
+                processName
+            } catch (e: Exception) {
+                e.printStackTrace()
 
-            null
+                null
+            }
         }
     }
 
@@ -83,8 +91,6 @@ class BreezyWeather : Application(), Configuration.Provider {
 
         instance = this
 
-        setupNotificationChannels()
-
         if (getProcessName().equals(packageName)) {
             // Sets and persists the night mode setting for this app. This allows the system to know
             // if the app wants to be displayed in dark mode before it launches so that the splash
@@ -92,11 +98,20 @@ class BreezyWeather : Application(), Configuration.Provider {
             setDayNightMode()
         }
 
-        /*
-         * We don’t use the return value, but querying the work manager might help bringing back
-         * scheduled workers after the app has been killed/shutdown on some devices
-         */
-        this.workManager.getWorkInfosLiveData(WorkQuery.fromStates(WorkInfo.State.ENQUEUED))
+        // --- PERSONAL FORK HOOKUP ---
+        // Offload non-critical channel registration & WorkManager warm-up off the main thread
+        // to eliminate cold-start frame stalls.
+        Executors.newSingleThreadExecutor().execute {
+            setupNotificationChannels()
+            /*
+             * We don’t use the return value, but querying the work manager might help bringing back
+             * scheduled workers after the app has been killed/shutdown on some devices
+             */
+            runCatching {
+                this.workManager.getWorkInfosLiveData(WorkQuery.fromStates(WorkInfo.State.ENQUEUED))
+            }
+        }
+        // --- END PERSONAL FORK HOOKUP ---
     }
 
     fun addActivity(a: BreezyActivity) {

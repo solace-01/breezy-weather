@@ -6,13 +6,17 @@ import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import org.breezyweather.personal.ui.common.ChartScrubHolder
 import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadExtractor
 import org.breezyweather.personal.ui.uncertainty.PrimaryChartPoint
 import org.breezyweather.personal.ui.uncertainty.SpreadChartPoint
 import org.breezyweather.personal.ui.uncertainty.SpreadDaySeries
 import org.breezyweather.personal.ui.uncertainty.SpreadMetric
 import org.junit.jupiter.api.Test
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import java.util.TimeZone
 
 class EnsembleSpreadExtractorTest {
@@ -288,6 +292,94 @@ class EnsembleSpreadExtractorTest {
         ).shouldNotBeNull()
         wetSeries.isAllZeroSpread shouldBe false
         wetSeries.maxY shouldBe 3.0
+    }
+
+    @Test
+    fun `unified scrub slots guarantee card time and value match floating marker pill for every index in overlay and native modes`() {
+        val tz = TimeZone.getTimeZone("Asia/Manila")
+        val dayStartMs = epochMs(tz, 2026, Calendar.DECEMBER, 23, 0, 0)
+        val hourMs = 3_600_000L
+        val fmt = SimpleDateFormat("HH:mm", Locale.US).apply { timeZone = tz }
+        val formatTime: (Long) -> String = { ts -> fmt.format(Date(ts)) }
+        val formatValue: (Double) -> String = { v -> String.format(Locale.US, "%.1f mph", v) }
+
+        // Mode B Overlay with 6-hourly ensemble grid (days 4-7) and hourly primary grid (00:00..23:00)
+        val ensemblePoints = listOf(0, 6, 12, 18, 24).map { h ->
+            val mean = 8.0 + h * 0.2
+            SpreadChartPoint(
+                timestampEpochMs = dayStartMs + h * hourMs,
+                stats = PercentileStats(mean, mean - 2.0, mean - 1.0, mean, mean + 1.0, mean + 2.0, 51)
+            )
+        }
+        val primaryPoints = (0..23).map { h ->
+            PrimaryChartPoint(
+                timestampEpochMs = dayStartMs + h * hourMs,
+                value = 5.0 + h * 0.5
+            )
+        }
+        val overlaySeries = SpreadDaySeries(
+            modelId = "ecmwf_ifs025",
+            memberCount = 51,
+            points = ensemblePoints,
+            primaryPoints = primaryPoints,
+            minY = 0.0,
+            maxY = 25.0
+        )
+
+        val overlaySlots = EnsembleSpreadExtractor.buildUnifiedScrubSlots(overlaySeries, isOverlayMode = true)
+        overlaySlots shouldHaveSize 24
+        val overlayTimestamps = overlaySlots.map { it.timestampEpochMs }
+        val overlayIndexByTs = overlayTimestamps.withIndex().associate { it.value to it.index }
+        val scrubHolder = ChartScrubHolder()
+
+        for (expectedIdx in overlaySlots.indices) {
+            val rawX = overlayTimestamps[expectedIdx]
+            // Simulate scrubbing both on exact hour X and slightly offset (+12 min) X
+            for (probeX in listOf(rawX, rawX + 12L * 60_000L)) {
+                val snappedIdx = scrubHolder.syncFromRawX(
+                    rawX = probeX,
+                    timestamps = overlayTimestamps,
+                    indexByTimestamp = overlayIndexByTs
+                )
+                snappedIdx shouldBe expectedIdx
+                scrubHolder.activeIndex shouldBe expectedIdx
+
+                val cardSlot = overlaySlots[scrubHolder.activeIndex]
+                val pillSlot = overlaySlots[snappedIdx]
+
+                val cardTime = formatTime(cardSlot.timestampEpochMs)
+                val cardValue = formatValue(cardSlot.headlineValue)
+                val pillLabel = EnsembleSpreadExtractor.formatUnifiedPillLabel(pillSlot, formatTime, formatValue)
+
+                cardTime shouldBe formatTime(rawX)
+                cardValue shouldBe formatValue(primaryPoints[expectedIdx].value)
+                pillLabel shouldBe "$cardTime · $cardValue"
+            }
+        }
+
+        // Mode A Native Ensemble (no primary overlay)
+        val nativeSlots = EnsembleSpreadExtractor.buildUnifiedScrubSlots(overlaySeries, isOverlayMode = false)
+        nativeSlots shouldHaveSize 5
+        val nativeTimestamps = nativeSlots.map { it.timestampEpochMs }
+        val nativeIndexByTs = nativeTimestamps.withIndex().associate { it.value to it.index }
+        val nativeHolder = ChartScrubHolder()
+
+        for (expectedIdx in nativeSlots.indices) {
+            val rawX = nativeTimestamps[expectedIdx]
+            val snappedIdx = nativeHolder.syncFromRawX(
+                rawX = rawX,
+                timestamps = nativeTimestamps,
+                indexByTimestamp = nativeIndexByTs
+            )
+            snappedIdx shouldBe expectedIdx
+            val cardSlot = nativeSlots[nativeHolder.activeIndex]
+            val pillLabel = EnsembleSpreadExtractor.formatUnifiedPillLabel(
+                slot = nativeSlots[snappedIdx],
+                formatTime = formatTime,
+                formatValue = formatValue
+            )
+            pillLabel shouldBe "${formatTime(cardSlot.timestampEpochMs)} · ${formatValue(cardSlot.headlineValue)}"
+        }
     }
 
     private fun epochMs(

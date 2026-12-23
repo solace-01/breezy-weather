@@ -622,12 +622,83 @@ object ThresholdAlertEvaluator {
     }
 
     /**
-     * Google Weather–style bold natural-language notification headline.
+     * Rounds [epochMs] to the nearest whole hour so notifications show natural times like `2 PM`
+     * instead of awkward timestamps like `13:39`.
+     */
+    fun roundToNearestHourMs(epochMs: Long): Long {
+        return Math.floorDiv(epochMs + (HOUR_MS / 2L), HOUR_MS) * HOUR_MS
+    }
+
+    /**
+     * Formats an epoch timestamp as a natural rounded hour (`2 PM`, `11 AM`, or `14:00` in 24h mode).
+     */
+    fun formatNaturalHour(
+        epochMs: Long,
+        timeZone: TimeZone,
+        twelveHour: Boolean = true,
+    ): String {
+        val rounded = roundToNearestHourMs(epochMs)
+        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = rounded }
+        val hour24 = cal.get(Calendar.HOUR_OF_DAY)
+        if (!twelveHour) {
+            return String.format(Locale.US, "%02d:00", hour24)
+        }
+        return when {
+            hour24 == 0 -> "12 AM"
+            hour24 < 12 -> "$hour24 AM"
+            hour24 == 12 -> "12 PM"
+            else -> "${hour24 - 12} PM"
+        }
+    }
+
+    /**
+     * Formats a rounded hour range like `11 AM – 2 PM` (or single hour if start == end).
+     */
+    fun formatNaturalHourWindow(
+        startEpochMs: Long,
+        endEpochMs: Long,
+        timeZone: TimeZone,
+        twelveHour: Boolean = true,
+    ): String {
+        val startRounded = roundToNearestHourMs(startEpochMs)
+        val endRounded = roundToNearestHourMs(endEpochMs)
+        val startText = formatNaturalHour(startRounded, timeZone, twelveHour)
+        if (endRounded <= startRounded) return startText
+        val endText = formatNaturalHour(endRounded, timeZone, twelveHour)
+        return if (endText == startText) startText else "$startText – $endText"
+    }
+
+    /**
+     * Strips technical/debug qualifiers (like `(MetNet keyless)` or `(Fallback)`) into clean
+     * human-readable weather model names suitable for user-facing notifications.
+     */
+    fun humanModelName(rawName: String): String {
+        val trimmed = rawName.trim()
+        return when {
+            trimmed.contains("Atmo AI", ignoreCase = true) -> "PAGASA Atmo AI"
+            trimmed.contains("PAGASA", ignoreCase = true) && trimmed.contains("ECMWF", ignoreCase = true) ->
+                "PAGASA ECMWF"
+            trimmed.contains("PAGASA", ignoreCase = true) -> "PAGASA PANaHON"
+            trimmed.contains("Open-Meteo", ignoreCase = true) -> "Open-Meteo"
+            trimmed.contains("MetNet", ignoreCase = true) -> "Google MetNet"
+            trimmed.contains("WeatherNext", ignoreCase = true) -> "Google WeatherNext"
+            trimmed.contains("ECMWF AIFS", ignoreCase = true) -> "ECMWF AIFS"
+            trimmed.contains("ECMWF IFS", ignoreCase = true) -> "ECMWF IFS"
+            trimmed.contains("NASA GEOS-CF", ignoreCase = true) -> "NASA GEOS-CF"
+            trimmed.contains("Ensemble", ignoreCase = true) -> "Open-Meteo Ensemble"
+            else -> trimmed.replace(Regex("\\s*\\([^)]*(keyless|fallback)[^)]*\\)", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .ifEmpty { "Forecast" }
+        }
+    }
+
+    /**
+     * Google Weather–style clean, human-readable notification title (1 line, rounded hour, no jargon).
      * Examples:
-     * - "Heavy rain (8.4 mm/h) around 3 PM"
      * - "Rain around 2 PM, then cloudy"
-     * - "High UV (9) around midday"
-     * - "Unhealthy air (AQI 110) expected"
+     * - "Heavy rain around 3 PM"
+     * - "Very high UV around noon"
+     * - "Poor air quality expected"
      */
     fun formatGoogleHeadline(
         trigger: ThresholdAlertTrigger,
@@ -643,56 +714,38 @@ object ThresholdAlertEvaluator {
                     ""
                 }
                 when {
-                    trigger.peakValue >= 7.5 -> String.format(
-                        Locale.US,
-                        "Heavy rain (%.1f mm/h) %s",
-                        trigger.peakValue,
-                        timePhrase
-                    )
-                    trigger.peakValue >= 2.5 -> String.format(
-                        Locale.US,
-                        "Rain (%.1f mm/h) %s%s",
-                        trigger.peakValue,
-                        timePhrase,
-                        hintSuffix
-                    )
+                    trigger.peakValue >= 7.5 -> "Heavy rain $timePhrase"
                     trigger.peakValue > 0.0 -> "Rain $timePhrase$hintSuffix"
-                    trigger.secondaryPeakValue != null -> String.format(
-                        Locale.US,
-                        "Rain likely (%d%%) %s",
-                        trigger.secondaryPeakValue.roundToInt(),
-                        timePhrase
-                    )
-                    else -> "Rain expected $timePhrase"
+                    else -> "Rain likely $timePhrase"
                 }
             }
             ThresholdMetricType.UV -> {
-                val uvRounded = trigger.peakValue.roundToInt()
                 val uvTimePhrase = if (trigger.isCurrent) {
                     "right now"
                 } else {
-                    val cal = Calendar.getInstance(timeZone).apply { timeInMillis = trigger.peakTimestampEpochMs }
+                    val cal = Calendar.getInstance(timeZone).apply {
+                        timeInMillis = roundToNearestHourMs(trigger.peakTimestampEpochMs)
+                    }
                     val hour = cal.get(Calendar.HOUR_OF_DAY)
-                    if (hour in 11..13) "around midday" else "around $peakTimeText"
+                    if (hour == 12) "around noon" else "around $peakTimeText"
                 }
                 val label = when {
                     trigger.peakValue >= 11.0 -> "Extreme UV"
-                    trigger.peakValue >= 8.0 -> "High UV"
+                    trigger.peakValue >= 8.0 -> "Very high UV"
                     trigger.peakValue >= 6.0 -> "High UV"
                     else -> "Elevated UV"
                 }
-                "$label ($uvRounded) $uvTimePhrase"
+                "$label $uvTimePhrase"
             }
             ThresholdMetricType.AQI -> {
                 val aqi = trigger.peakValue.roundToInt()
                 val suffix = if (trigger.isCurrent) "right now" else "expected"
                 val label = when {
-                    aqi >= 301 -> "Hazardous air"
-                    aqi >= 201 -> "Very unhealthy air"
-                    aqi >= 101 -> "Unhealthy air"
-                    else -> "Elevated AQI"
+                    aqi >= 301 -> "Hazardous air quality"
+                    aqi >= 201 -> "Very unhealthy air quality"
+                    else -> "Poor air quality"
                 }
-                "$label (AQI $aqi) $suffix"
+                "$label $suffix"
             }
         }
     }
@@ -700,9 +753,10 @@ object ThresholdAlertEvaluator {
     /**
      * Google Weather–style single compact scannable subtitle line with micro-emoji & location.
      * Examples:
-     * - "🌧️ 80% · Atmo AI 4.2 mm / MetNet 3.1 mm · Santo Tomas"
-     * - "☀️ UV 9.2 · 11 AM–2 PM · Santo Tomas"
-     * - "😷 US AQI 110 · NASA GEOS-CF · Santo Tomas"
+     * - "🌧️ 80% · 4.2 mm/h · Santo Tomas"
+     * - "🌧️ 80% · 4.2 mm/h (2 models) · Santo Tomas"
+     * - "☀️ UV 9 (Very high) · 11 AM – 2 PM · Santo Tomas"
+     * - "😷 AQI 115 (Unhealthy) · Santo Tomas"
      */
     fun formatGoogleSubtitle(
         trigger: ThresholdAlertTrigger,
@@ -710,102 +764,104 @@ object ThresholdAlertEvaluator {
     ): String {
         return when (trigger.metricType) {
             ThresholdMetricType.RAIN -> {
-                val parts = mutableListOf<String>()
                 val prob = trigger.secondaryPeakValue?.roundToInt()
-                val primary = trigger.rainPrimaryReading
-                val secondary = trigger.rainSecondaryReading
-
-                if (primary != null && secondary != null) {
-                    val pVal = if (primary.fetchFailed) "—" else formatCompactMm(primary.peakIntensityMmH)
-                    val sVal = if (secondary.fetchFailed) "—" else formatCompactMm(secondary.peakIntensityMmH)
-                    val prefix = if (prob != null) "🌧️ $prob%" else "🌧️"
-                    parts += "$prefix · ${primary.shortName} $pVal / ${secondary.shortName} $sVal"
-                } else {
-                    val inner = buildList {
-                        if (prob != null) add("$prob%")
-                        if (trigger.peakValue > 0.0) {
-                            add(String.format(Locale.US, "%.1f mm/h", trigger.peakValue))
-                        }
-                        add(primary?.shortName ?: shortModelLabel(trigger.modelName))
-                    }.joinToString(" · ")
-                    parts += "🌧️ $inner"
+                val bothAgree = trigger.rainPrimaryReading?.triggered == true &&
+                    trigger.rainSecondaryReading?.triggered == true
+                val metrics = buildList {
+                    if (prob != null) add("$prob%")
+                    if (trigger.peakValue > 0.0) {
+                        val mmText = String.format(Locale.US, "%.1f mm/h", trigger.peakValue)
+                        add(if (bothAgree) "$mmText (2 models)" else mmText)
+                    } else if (bothAgree) {
+                        add("2 models")
+                    }
                 }
-                parts += trigger.locationName
-                parts.joinToString(" · ")
+                val metricsPart = if (metrics.isNotEmpty()) {
+                    "🌧️ ${metrics.joinToString(" · ")}"
+                } else {
+                    "🌧️ Rain"
+                }
+                "$metricsPart · ${trigger.locationName}"
             }
             ThresholdMetricType.UV -> {
-                val uvText = String.format(Locale.US, "UV %.1f", trigger.peakValue)
-                "☀️ $uvText · $timeWindowText · ${trigger.locationName}"
+                val uvRounded = trigger.peakValue.roundToInt()
+                val category = when {
+                    trigger.peakValue >= 11.0 -> "Extreme"
+                    trigger.peakValue >= 8.0 -> "Very high"
+                    trigger.peakValue >= 6.0 -> "High"
+                    else -> "Moderate"
+                }
+                "☀️ UV $uvRounded ($category) · $timeWindowText · ${trigger.locationName}"
             }
             ThresholdMetricType.AQI -> {
                 val aqi = trigger.peakValue.roundToInt()
-                val shortSource = shortModelLabel(trigger.modelName)
-                "😷 US AQI $aqi · $shortSource · ${trigger.locationName}"
+                val category = when {
+                    aqi >= 301 -> "Hazardous"
+                    aqi >= 201 -> "Very unhealthy"
+                    aqi >= 101 -> "Unhealthy"
+                    else -> "Moderate"
+                }
+                "😷 AQI $aqi ($category) · ${trigger.locationName}"
             }
         }
     }
 
+    /**
+     * Minimal, human-friendly expanded notification body (strictly 2 short lines, zero developer
+     * jargon such as thresholds, trigger modes, or keyless labels).
+     * Example:
+     *   PAGASA Atmo AI: 4.2 mm/h · Open-Meteo: 3.1 mm/h
+     *   See full forecast for Santo Tomas
+     */
     fun formatExpandedBody(
         trigger: ThresholdAlertTrigger,
         timeWindowText: String,
     ): String {
-        val details = formatPeakSummary(trigger).replace(", ", " · ")
-        val lines = buildList {
-            add("Peak: $details ($timeWindowText)")
-            if (trigger.metricType == ThresholdMetricType.RAIN &&
-                trigger.rainPrimaryReading != null &&
-                trigger.rainSecondaryReading != null
-            ) {
+        val summaryLine = when (trigger.metricType) {
+            ThresholdMetricType.RAIN -> {
                 val p = trigger.rainPrimaryReading
                 val s = trigger.rainSecondaryReading
-                val agreementText = when {
-                    p.triggered && s.triggered -> "Both models agree"
-                    p.fetchFailed || s.fetchFailed -> "1 model active (other unavailable)"
-                    else -> "1 of 2 models warns"
-                }
-                add("Models: $agreementText")
-                add("• ${formatSingleModelReadingLine(p)}")
-                add("• ${formatSingleModelReadingLine(s)}")
-                val fallbackProbProviders = listOfNotNull(
-                    p.takeIf { !it.probSourceName.isNullOrBlank() && it.peakProbPct != null }
-                        ?.let { "${it.peakProbPct}% via ${it.probSourceName}" },
-                    s.takeIf { !it.probSourceName.isNullOrBlank() && it.peakProbPct != null }
-                        ?.let { "${it.peakProbPct}% via ${it.probSourceName}" }
-                ).distinct()
-                if (fallbackProbProviders.isNotEmpty()) {
-                    add("• Rain %: ${fallbackProbProviders.joinToString(" / ")}")
-                }
-            } else {
-                val sourceText = trigger.honestSourceAttribution.ifBlank { trigger.modelName }
-                if (sourceText.isNotBlank()) {
-                    add("Source: $sourceText")
+                if (p != null && s != null) {
+                    val parts = listOfNotNull(
+                        formatCleanModelRainReading(p),
+                        formatCleanModelRainReading(s)
+                    )
+                    if (parts.isNotEmpty()) {
+                        parts.joinToString(" · ")
+                    } else {
+                        "${humanModelName(trigger.modelName)}: ${String.format(Locale.US, "%.1f mm/h", trigger.peakValue)}"
+                    }
+                } else {
+                    val model = humanModelName(p?.modelName ?: trigger.modelName)
+                    val valueText = if (trigger.peakValue > 0.0) {
+                        String.format(Locale.US, "%.1f mm/h", trigger.peakValue)
+                    } else {
+                        trigger.secondaryPeakValue?.roundToInt()?.let { "$it% chance" } ?: "Rain expected"
+                    }
+                    if (timeWindowText.isNotBlank()) "$model: $valueText · $timeWindowText" else "$model: $valueText"
                 }
             }
-            if (trigger.matchedRuleText.isNotBlank()) {
-                add(trigger.matchedRuleText)
+            ThresholdMetricType.UV -> {
+                val model = humanModelName(trigger.modelName)
+                String.format(Locale.US, "%s: UV %.1f · %s", model, trigger.peakValue, timeWindowText)
+            }
+            ThresholdMetricType.AQI -> {
+                val model = humanModelName(trigger.modelName)
+                "US AQI ${trigger.peakValue.roundToInt()} · $model"
             }
         }
-        return lines.joinToString("\n")
+        return "$summaryLine\nSee full forecast for ${trigger.locationName}"
     }
 
-    private fun formatSingleModelReadingLine(reading: RainModelPeakReading): String {
-        if (reading.fetchFailed) {
-            return "${reading.modelName}: unavailable"
-        }
-        val mmText = reading.peakIntensityMmH?.let { String.format(Locale.US, "%.1f mm/h", it) }
-        // Only show % inline under a model if that model natively produced the probability (not fallback!)
-        val nativeProbText = if (reading.probSourceName.isNullOrBlank()) {
-            reading.peakProbPct?.let { "$it%" }
+    private fun formatCleanModelRainReading(reading: RainModelPeakReading): String? {
+        if (reading.fetchFailed) return null
+        val name = humanModelName(reading.modelName)
+        val mm = reading.peakIntensityMmH?.takeIf { it.isFinite() }
+        return if (mm != null) {
+            String.format(Locale.US, "%s: %.1f mm/h", name, mm)
         } else {
-            null
+            reading.peakProbPct?.let { "$name: $it%" }
         }
-        val metricsText = listOfNotNull(mmText, nativeProbText).joinToString(", ").ifBlank { "no data" }
-        val status = if (reading.triggered) "warns" else "below threshold"
-        return "${reading.modelName}: $metricsText ($status)"
-    }
-
-    private fun formatCompactMm(mm: Double?): String {
-        return if (mm == null || !mm.isFinite()) "—" else String.format(Locale.US, "%.1f mm", mm)
     }
 
     fun shortModelLabel(fullName: String): String {

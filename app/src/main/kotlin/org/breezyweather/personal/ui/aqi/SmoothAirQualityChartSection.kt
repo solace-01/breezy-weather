@@ -91,9 +91,10 @@ import org.breezyweather.domain.weather.model.getIndex
 import org.breezyweather.domain.weather.model.getName
 import org.breezyweather.domain.weather.model.isToday
 import org.breezyweather.personal.ui.common.ChartScrubHolder
+import org.breezyweather.personal.ui.common.GpuColorScaleAreaAndLineFill
+import org.breezyweather.personal.ui.common.GuidelineOnlyCartesianMarker
+import org.breezyweather.personal.ui.common.TRANSPARENT_GPU_FAST_PATH_LINE_FILL
 import org.breezyweather.personal.ui.common.rememberCachedCartesianValueFormatter
-import org.breezyweather.personal.ui.common.rememberCachedColorScaleAreaFill
-import org.breezyweather.personal.ui.common.rememberCachedColorScaleLineFill
 import org.breezyweather.personal.ui.common.rememberChartScrubHolder
 import org.breezyweather.personal.ui.common.rememberIndexedMarkerListener
 import kotlin.math.abs
@@ -620,19 +621,18 @@ private fun SmoothAirQualityVicoChart(
     }
     val axisPosition = if (isRtl) Axis.Position.Vertical.Start else Axis.Position.Vertical.End
 
-    val lineFill = rememberCachedColorScaleLineFill(
-        colors = colorScale,
-        verticalAxisPosition = axisPosition
-    )
-    val areaFill = rememberCachedColorScaleAreaFill(
-        colors = colorScale,
-        verticalAxisPosition = axisPosition,
-        alphaFactor = 0.5f
-    )
+    val gpuAreaAndLineFill = remember(colorScale, axisPosition) {
+        GpuColorScaleAreaAndLineFill(
+            lineColors = colorScale,
+            verticalAxisPosition = axisPosition,
+            drawAreaFill = true,
+            alphaFactor = 0.5f
+        )
+    }
     val lineStroke = remember { LineCartesianLayer.LineStroke.Continuous(5.dp) }
     val chartLine = LineCartesianLayer.rememberLine(
-        fill = lineFill,
-        areaFill = areaFill,
+        fill = TRANSPARENT_GPU_FAST_PATH_LINE_FILL,
+        areaFill = gpuAreaAndLineFill,
         stroke = lineStroke
     )
     val lineProvider = remember(chartLine) {
@@ -644,18 +644,9 @@ private fun SmoothAirQualityVicoChart(
     )
 
     val lineFillObj = remember(lineColor) { Fill(lineColor) }
-    val labelFillObj = remember(labelColor) { Fill(labelColor) }
     val labelTextStyle = remember(labelColor) { TextStyle(color = labelColor) }
-    val transparentTextStyle = remember { TextStyle(color = Color.Transparent) }
-    val defaultMarkerValueFormatter = remember {
-        DefaultCartesianMarker.ValueFormatter.default(colorCode = false)
-    }
 
-    val marker = rememberDefaultCartesianMarker(
-        label = rememberTextComponent(style = transparentTextStyle),
-        guideline = rememberLineComponent(fill = labelFillObj),
-        valueFormatter = defaultMarkerValueFormatter
-    )
+    val marker = remember(labelColor) { GuidelineOnlyCartesianMarker(labelColor) }
 
     val warningLineComponent = rememberLineComponent(fill = lineFillObj)
     val warningLabelComponent = rememberTextComponent(style = labelTextStyle)

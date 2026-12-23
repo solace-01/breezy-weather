@@ -21,7 +21,10 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.atomic.AtomicInteger
 import org.breezyweather.unit.distance.Distance.Companion.kilometers
 import org.breezyweather.unit.precipitation.Precipitation.Companion.millimeters
 import org.breezyweather.unit.pressure.Pressure.Companion.hectopascals
@@ -452,5 +455,82 @@ class WeatherFallbackEnricherTest {
             primaryModelName = "PAGASA PANaHON (Atmo AI)",
             fallbackMetrics = setOf(FallbackMetric.AIR_TEMPERATURE, FallbackMetric.HUMIDITY)
         ) shouldBe "PAGASA PANaHON (Atmo AI)"
+    }
+
+    @Test
+    fun `includes past_days=1, keeps daytime high consistent with merged daytime hours, and coalesces concurrent fetches`() = runBlocking {
+        // 2026-12-23 Asia/Manila: 02:00 (night), 13:00 (day), 15:00 (day), 22:00 (night)
+        val cal = java.util.Calendar.getInstance(manilaTz).apply {
+            clear()
+            set(2026, java.util.Calendar.DECEMBER, 23, 0, 0, 0)
+        }
+        val dayStartMs = cal.timeInMillis
+        val h02 = dayStartMs + 2L * 3_600_000L
+        val h13 = dayStartMs + 13L * 3_600_000L
+        val h15 = dayStartMs + 15L * 3_600_000L
+        val h22 = dayStartMs + 22L * 3_600_000L
+
+        val panahonDirect = WeatherWrapper(
+            dailyForecast = listOf(
+                DailyWrapper(
+                    date = Date(dayStartMs),
+                    day = HalfDayWrapper(temperature = TemperatureWrapper(temperature = null, feelsLike = 32.0.celsius)),
+                    night = HalfDayWrapper(temperature = TemperatureWrapper(temperature = null, feelsLike = 26.0.celsius))
+                )
+            ),
+            hourlyForecast = listOf(
+                HourlyWrapper(date = Date(h02), temperature = TemperatureWrapper(temperature = null, feelsLike = 27.5.celsius)),
+                HourlyWrapper(date = Date(h13), temperature = TemperatureWrapper(temperature = null, feelsLike = 31.8.celsius)),
+                HourlyWrapper(date = Date(h15), temperature = TemperatureWrapper(temperature = null, feelsLike = 31.0.celsius)),
+                HourlyWrapper(date = Date(h22), temperature = TemperatureWrapper(temperature = null, feelsLike = 28.0.celsius))
+            )
+        )
+
+        val payload = """
+            {
+              "hourly": {
+                "time": [${h02 / 1000L}, ${h13 / 1000L}, ${h15 / 1000L}, ${h22 / 1000L}],
+                "temperature_2m": [23.4, 28.3, 27.6, 29.9]
+              },
+              "daily": {
+                "time": [${h13 / 1000L}],
+                "temperature_2m_max": [30.5],
+                "temperature_2m_min": [22.0]
+              }
+            }
+        """.trimIndent()
+
+        val fetchCount = AtomicInteger(0)
+        val capturedUrls = mutableListOf<String>()
+        var nowMs = h13
+        val enricher = WeatherFallbackEnricher(
+            store = store,
+            fetcher = { url ->
+                capturedUrls += url
+                fetchCount.incrementAndGet()
+                delay(40)
+                payload
+            },
+            clockMs = { nowMs }
+        )
+
+        val d1 = async { enricher.enrichIfNeeded(testLocation, panahonDirect) }
+        val d2 = async { enricher.enrichIfNeeded(testLocation, panahonDirect) }
+        val enriched1 = d1.await()
+        val enriched2 = d2.await()
+
+        // Concurrent calls coalesce into 1 fetch, and repeat call within 60s hits cache
+        fetchCount.get() shouldBe 1
+        capturedUrls.single().contains("past_days=1") shouldBe true
+
+        nowMs += 30_000L
+        enricher.enrichIfNeeded(testLocation, panahonDirect)
+        fetchCount.get() shouldBe 1
+
+        // Day high strictly equals daytime (06..17) max (28.3), NOT 22:00 night outlier (29.9) or UTC daily max (30.5)
+        val daily = enriched1.dailyForecast!!.single()
+        daily.day?.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (28.3 plusOrMinus 0.01)
+        daily.night?.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (23.4 plusOrMinus 0.01)
+        enriched2.dailyForecast!!.single().day?.temperature?.temperature?.inCelsius.shouldNotBeNull() shouldBe (28.3 plusOrMinus 0.01)
     }
 }

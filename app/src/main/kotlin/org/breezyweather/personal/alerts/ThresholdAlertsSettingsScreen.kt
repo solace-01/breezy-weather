@@ -153,6 +153,7 @@ fun ThresholdAlertsSettingsScreen(
     onNavigateBack: () -> Unit,
     hasNotificationPermission: Boolean,
     postNotificationPermissionEnsurer: (succeedCallback: () -> Unit) -> Unit,
+    onNavigateToBackgroundUpdates: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val entryPoint = remember(context) {
@@ -288,7 +289,7 @@ fun ThresholdAlertsSettingsScreen(
                         isFirst = true,
                         isLast = true,
                         modifier = Modifier.padding(bottom = dimensionResource(R.dimen.normal_margin)),
-                        onClick = {}
+                        onClick = onNavigateToBackgroundUpdates
                     )
                 }
             }

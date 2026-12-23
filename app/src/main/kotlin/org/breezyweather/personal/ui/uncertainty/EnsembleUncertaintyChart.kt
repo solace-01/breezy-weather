@@ -525,13 +525,20 @@ private fun EnsembleUncertaintyChartContent(
         else -> spreadAccentColor
     }
 
-    val seriesTimestamps = remember(series) { series.points.map { it.timestampEpochMs } }
+    val unifiedSlots = remember(series, isOverlayMode) {
+        EnsembleSpreadExtractor.buildUnifiedScrubSlots(series, isOverlayMode)
+    }
+    val slotTimestamps = remember(unifiedSlots) { unifiedSlots.map { it.timestampEpochMs } }
+    val slotIndexByTimestamp = remember(slotTimestamps) {
+        HashMap<Long, Int>(slotTimestamps.size).apply {
+            slotTimestamps.forEachIndexed { idx, ts -> putIfAbsent(ts, idx) }
+        }
+    }
     // Isolated index state so scrubbing ONLY recomposes SpreadReadoutCard, not the chart host.
-    val scrubHolder = rememberChartScrubHolder(series)
+    val scrubHolder = rememberChartScrubHolder(series, isOverlayMode)
     val markerVisibilityListener = rememberIndexedMarkerListener(
-        timestamps = seriesTimestamps,
-        scrubHolder = scrubHolder,
-        toleranceMs = SCRUB_MATCH_TOLERANCE_MS
+        timestamps = slotTimestamps,
+        scrubHolder = scrubHolder
     )
 
     val modelProducer = remember { CartesianChartModelProducer() }
@@ -569,27 +576,26 @@ private fun EnsembleUncertaintyChartContent(
         formatValue(value)
     }
 
-    val markerLabelsByIndex = remember(series, isOverlayMode, location, is12Hour, formatValue) {
-        series.points.map { pt ->
-            val resolved = EnsembleSpreadExtractor.resolveMarkerDisplayValue(
-                series = series,
-                targetX = pt.timestampEpochMs,
-                isOverlayMode = isOverlayMode,
-                toleranceMs = SCRUB_MATCH_TOLERANCE_MS
-            )
-            if (resolved != null) {
-                val (ts, displayValue) = resolved
-                val time = Date(ts).getFormattedTime(location, context, is12Hour)
-                "$time · ${formatValue(displayValue)}"
-            } else {
-                ""
-            }
+    val slotTimeLabels = remember(unifiedSlots, location, is12Hour) {
+        unifiedSlots.map { slot ->
+            Date(slot.timestampEpochMs).getFormattedTime(location, context, is12Hour)
         }
     }
-    val markerFormatter = remember(seriesTimestamps, markerLabelsByIndex) {
+    val markerLabelsByIndex = remember(unifiedSlots, slotTimeLabels, formatValue) {
+        unifiedSlots.mapIndexed { idx, slot ->
+            val time = slotTimeLabels.getOrElse(idx) { "" }
+            "$time · ${formatValue(slot.headlineValue)}"
+        }
+    }
+    val markerFormatter = remember(scrubHolder, slotTimestamps, slotIndexByTimestamp, markerLabelsByIndex) {
         DefaultCartesianMarker.ValueFormatter { _, targets ->
-            val x = targets.firstOrNull()?.x?.toLong() ?: return@ValueFormatter ""
-            val idx = snapTimestampToIndex(seriesTimestamps, x, SCRUB_MATCH_TOLERANCE_MS)
+            val x = targets.firstOrNull()?.x?.takeIf { it.isFinite() }?.toLong()
+                ?: return@ValueFormatter ""
+            val idx = scrubHolder.syncFromRawX(
+                rawX = x,
+                timestamps = slotTimestamps,
+                indexByTimestamp = slotIndexByTimestamp
+            )
             markerLabelsByIndex.getOrNull(idx) ?: ""
         }
     }
@@ -676,8 +682,9 @@ private fun EnsembleUncertaintyChartContent(
 
     Column(modifier = Modifier.fillMaxWidth()) {
         SpreadReadoutCard(
-            location = location,
             series = series,
+            unifiedSlots = unifiedSlots,
+            slotTimeLabels = slotTimeLabels,
             isOverlayMode = isOverlayMode,
             activeModelName = activeModelName,
             scrubHolder = scrubHolder,
@@ -723,17 +730,16 @@ private fun EnsembleUncertaintyChartContent(
         )
 
         if (metric == SpreadMetric.PRECIPITATION && series.isAllZeroSpread) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
             ) {
                 Text(
                     text = stringResource(R.string.personal_spread_precip_all_zero, series.memberCount),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
             }
         }
@@ -753,33 +759,26 @@ private fun EnsembleUncertaintyChartContent(
 
 @Composable
 private fun SpreadReadoutCard(
-    location: Location,
     series: SpreadDaySeries,
+    unifiedSlots: List<UnifiedSpreadScrubSlot>,
+    slotTimeLabels: List<String>,
     isOverlayMode: Boolean,
     activeModelName: String,
     scrubHolder: ChartScrubHolder,
     formatValue: (Double) -> String,
     accentColor: Color,
 ) {
-    val context = LocalContext.current
     val modelLabel = EnsembleModelLabels.displayName(series.modelId)
 
     val activeIdx = scrubHolder.activeIndex
-    val activePoint = series.points.getOrNull(activeIdx)
-    val primaryPoint = if (activePoint != null && isOverlayMode) {
-        val targetX = activePoint.timestampEpochMs
-        series.primaryPoints.minByOrNull { abs(it.timestampEpochMs - targetX) }
-            ?.takeIf { abs(it.timestampEpochMs - targetX) <= SCRUB_MATCH_TOLERANCE_MS }
-    } else {
-        null
-    }
+    val activeSlot = unifiedSlots.getOrNull(activeIdx)
 
     Surface(
         shape = RoundedCornerShape(12.dp),
         tonalElevation = 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        if (activePoint == null) {
+        if (activeSlot == null) {
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -805,12 +804,9 @@ private fun SpreadReadoutCard(
                 )
             }
         } else {
-            val stats = activePoint.stats
-            val timeText = Date(activePoint.timestampEpochMs).getFormattedTime(
-                location = location,
-                context = context,
-                twelveHour = context.is12Hour
-            )
+            val stats = activeSlot.ensembleStats
+            val timeText = slotTimeLabels.getOrElse(activeIdx) { "" }
+            val primaryValue = activeSlot.primaryValue
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -842,10 +838,10 @@ private fun SpreadReadoutCard(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (isOverlayMode && primaryPoint != null) {
+                    if (isOverlayMode && primaryValue != null) {
                         ReadoutMetricCell(
                             label = activeModelName,
-                            value = formatValue(primaryPoint.value),
+                            value = formatValue(primaryValue),
                             modifier = Modifier.weight(1f)
                         )
                         ReadoutMetricCell(

@@ -29,6 +29,7 @@ import breezyweather.domain.location.model.Location
 import com.google.maps.android.SphericalUtil
 import com.google.maps.android.model.LatLng
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
@@ -132,7 +133,6 @@ class MainActivityViewModel @Inject constructor(
                 _currentLocation.value = DayNightLocation(location = it)
             }
             _validLocationList.value = validList
-            postUpdate(validList)
 
             _loading.value = false
             _indicator.value = Indicator(
@@ -144,6 +144,15 @@ class MainActivityViewModel @Inject constructor(
             snackbarError.setValue(emptyList())
 
             _initCompleted.value = true
+
+            // --- PERSONAL FORK HOOKUP ---
+            // Defer widget/notification/shortcut updates briefly so they don't contend with
+            // first-frame rendering during cold start.
+            viewModelScope.launchIO {
+                delay(400L)
+                postUpdate(validList)
+            }
+            // --- END PERSONAL FORK HOOKUP ---
         }
     }
 

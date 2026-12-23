@@ -280,7 +280,7 @@ fun ModelIndicatorChip(
     Surface(
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = modifier.padding(top = 4.dp, bottom = 8.dp)
+        modifier = modifier.padding(top = 6.dp, bottom = 16.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

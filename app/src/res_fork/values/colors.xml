@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Clean sky-navy splash background matching Solace Weather icon -->
+    <color name="colorSplashScreen">#1B2D4A</color>
+    <color name="ic_launcher_background">#1B2D4A</color>
+</resources>

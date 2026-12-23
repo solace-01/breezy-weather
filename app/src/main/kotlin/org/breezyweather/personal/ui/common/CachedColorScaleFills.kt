@@ -8,17 +8,24 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.LinearGradientShader
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.PaintingStyle
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
 import com.patrykandpatrick.vico.compose.cartesian.CartesianDrawingContext
 import com.patrykandpatrick.vico.compose.cartesian.axis.Axis
 import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.compose.cartesian.marker.CartesianMarker
 import com.patrykandpatrick.vico.compose.cartesian.marker.CartesianMarkerVisibilityListener
+import com.patrykandpatrick.vico.compose.common.Fill
 import kotlinx.collections.immutable.ImmutableMap
+import java.util.Collections
 import kotlin.math.roundToInt
 
 /**
@@ -293,5 +300,186 @@ fun rememberXSnappedMarkerVisibilityListener(
                 currentDelegate.value.onHidden(marker)
             }
         }
+    }
+}
+
+/**
+ * Transparent solid [LineCartesianLayer.LineFill] that activates Vico 3.4's direct hardware-GPU
+ * `Line.draw` fast path (`getFillColor() != null`), completely bypassing Vico's 2x full-screen
+ * CPU software `ImageBitmap` + `BlendMode.SrcIn` + GPU texture upload + `getPixel()` readback
+ * pipeline that caused 5–11 FPS (90–200 ms/frame) lag during finger scrubbing and pager swipes.
+ *
+ * Pair with [GpuColorScaleAreaAndLineFill] in `areaFill` to draw both the translucent vertical
+ * gradient area and the crisp multi-stop vertical gradient stroke directly on the GPU canvas.
+ */
+val TRANSPARENT_GPU_FAST_PATH_LINE_FILL: LineCartesianLayer.LineFill =
+    LineCartesianLayer.LineFill.single(Fill(Color.Transparent))
+
+/**
+ * 100% hardware-accelerated GPU [LineCartesianLayer.AreaFill] that renders:
+ * 1. Optional translucent multi-stop vertical gradient area fill beneath `linePath`
+ * 2. Crisp multi-stop vertical gradient line stroke directly onto `context.canvas`
+ *
+ * Zero offscreen software bitmaps, zero CPU `SrcIn` compositing, zero per-frame shader allocations.
+ */
+class GpuColorScaleAreaAndLineFill(
+    lineColors: Map<Float, Color>,
+    private val verticalAxisPosition: Axis.Position.Vertical?,
+    private val drawAreaFill: Boolean = true,
+    areaColors: Map<Float, Color>? = null,
+    alphaFactor: Float = 0.5f,
+    private val areaBaselineY: Double = 0.0,
+) : LineCartesianLayer.AreaFill {
+
+    private val lineShaderHolder = CachedColorScaleShaderHolder(lineColors, verticalAxisPosition)
+    private val strokePaint = Paint().apply {
+        isAntiAlias = true
+        style = PaintingStyle.Stroke
+        strokeCap = StrokeCap.Round
+        strokeJoin = StrokeJoin.Round
+    }
+    private var lastAppliedLineShader: Shader? = null
+
+    private val areaShaderHolder: CachedColorScaleShaderHolder? = if (drawAreaFill) {
+        val resolvedAreaColors = areaColors ?: buildMap(lineColors.size) {
+            val alphaInt = (255f * alphaFactor).roundToInt().coerceIn(0, 255)
+            lineColors.forEach { (stop, color) ->
+                put(stop, Color(ColorUtils.setAlphaComponent(color.toArgb(), alphaInt)))
+            }
+        }
+        CachedColorScaleShaderHolder(resolvedAreaColors, verticalAxisPosition)
+    } else {
+        null
+    }
+    private val areaPaint = Paint().apply { isAntiAlias = true }
+    private val areaPath = Path()
+    private var lastAppliedAreaShader: Shader? = null
+
+    override fun draw(
+        context: CartesianDrawingContext,
+        linePath: Path,
+        halfLineThickness: Float,
+        verticalAxisPosition: Axis.Position.Vertical?,
+    ) {
+        val bounds = context.layerBounds
+        if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) return
+
+        val areaHolder = areaShaderHolder
+        if (areaHolder != null) {
+            val lineBounds = linePath.getBounds()
+            if (!lineBounds.isEmpty) {
+                val yRange = context.ranges.getYRange(this.verticalAxisPosition ?: verticalAxisPosition)
+                val splitY = if (yRange.length > 0.0) {
+                    val fractionFromBottom = ((areaBaselineY - yRange.minY) / yRange.length).toFloat()
+                    (bounds.bottom - fractionFromBottom * (bounds.bottom - bounds.top))
+                        .coerceIn(bounds.top, bounds.bottom)
+                } else {
+                    bounds.bottom
+                }
+
+                areaPath.rewind()
+                areaPath.addPath(linePath)
+                val endX = if (context.isLtr) lineBounds.right else lineBounds.left
+                val startX = if (context.isLtr) lineBounds.left else lineBounds.right
+                areaPath.lineTo(endX, splitY)
+                areaPath.lineTo(startX, splitY)
+                areaPath.close()
+
+                val areaShader = areaHolder.getOrCreateShader(context)
+                if (lastAppliedAreaShader !== areaShader) {
+                    areaPaint.shader = areaShader
+                    lastAppliedAreaShader = areaShader
+                }
+                context.canvas.drawPath(areaPath, areaPaint)
+            }
+        }
+
+        val lineShader = lineShaderHolder.getOrCreateShader(context)
+        if (lastAppliedLineShader !== lineShader) {
+            strokePaint.shader = lineShader
+            lastAppliedLineShader = lineShader
+        }
+        val strokeWidthPx = (halfLineThickness * 2f).coerceAtLeast(1f)
+        if (strokePaint.strokeWidth != strokeWidthPx) {
+            strokePaint.strokeWidth = strokeWidthPx
+        }
+        context.canvas.drawPath(linePath, strokePaint)
+    }
+}
+
+/**
+ * Ultra-lightweight [CartesianMarker] that draws ONLY a crisp vertical guideline on the GPU
+ * canvas when a chart uses an external Compose header readout (no floating pill). Eliminates
+ * Vico's per-frame `DefaultCartesianMarker.ValueFormatter` + `TextMeasurer` layout overhead.
+ */
+class GuidelineOnlyCartesianMarker(
+    private val lineColor: Color,
+    private val strokeWidth: Dp = 1.dp,
+) : CartesianMarker {
+
+    private val paint = Paint().apply {
+        color = lineColor
+        isAntiAlias = true
+        style = PaintingStyle.Stroke
+    }
+
+    override fun drawUnderLayers(
+        context: CartesianDrawingContext,
+        targets: List<CartesianMarker.Target>,
+    ) {
+        val target = targets.firstOrNull() ?: return
+        val bounds = context.layerBounds
+        val x = target.canvasX.coerceIn(bounds.left, bounds.right)
+        with(context) {
+            val px = strokeWidth.pixels
+            if (paint.strokeWidth != px) {
+                paint.strokeWidth = px
+            }
+            canvas.drawLine(
+                p1 = Offset(x, bounds.top),
+                p2 = Offset(x, bounds.bottom),
+                paint = paint
+            )
+        }
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is GuidelineOnlyCartesianMarker) return false
+        return lineColor == other.lineColor && strokeWidth == other.strokeWidth
+    }
+
+    override fun hashCode(): Int {
+        return 31 * lineColor.hashCode() + strokeWidth.hashCode()
+    }
+}
+
+/**
+ * Bounded LRU cache for Sun/Moon ephemeris altitude points so horizontal pager swipes
+ * never re-run SunCalc trigonometry on the main thread for already-visited days.
+ */
+object SunMoonAstroCache {
+    private const val MAX_ENTRIES = 64
+    private val cache: MutableMap<String, ImmutableMap<Long, Double>> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, ImmutableMap<Long, Double>>(MAX_ENTRIES + 1, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, ImmutableMap<Long, Double>>?,
+            ): Boolean = size > MAX_ENTRIES
+        }
+    )
+
+    fun getOrCompute(
+        latitude: Double,
+        longitude: Double,
+        startMs: Long,
+        endMs: Long,
+        isSun: Boolean,
+        compute: () -> ImmutableMap<Long, Double>,
+    ): ImmutableMap<Long, Double> {
+        val latBucket = (latitude * 100.0).roundToInt()
+        val lonBucket = (longitude * 100.0).roundToInt()
+        val key = "$latBucket:$lonBucket:$startMs:$endMs:$isSun"
+        cache[key]?.let { return it }
+        return compute().also { cache[key] = it }
     }
 }

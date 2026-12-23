@@ -17,14 +17,19 @@ import org.breezyweather.common.utils.helpers.LogHelper
 import java.io.IOException
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
  * NASA GMAO GEOS-CF v2 global air quality forecast source (0.25 deg, zero API key).
  * Probes the latest OPeNDAP run start timestamp to request a fast 48-hour slice centered on today,
  * and falls back transparently to Open-Meteo CAMS global AQI if NASA OPeNDAP times out or errors.
  */
+@Singleton
 class NasaGeosCfAqiService @Inject constructor(
     @ApplicationContext context: Context,
     okHttpClient: OkHttpClient,
@@ -56,19 +61,34 @@ class NasaGeosCfAqiService @Inject constructor(
 
     private val probeClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .callTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
             .build()
     }
 
     private val boundedClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .callTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(14, TimeUnit.SECONDS)
             .build()
     }
+
+    private data class CachedAqi(
+        val wrapper: AirQualityWrapper,
+        val fetchedAtMs: Long,
+    )
+
+    private data class CachedProbe(
+        val probeStartMs: Long,
+        val fetchedAtMs: Long,
+    )
+
+    @Volatile
+    private var cachedProbe: CachedProbe? = null
+    private val resultCache = ConcurrentHashMap<String, CachedAqi>()
+    private val inFlightRequests = ConcurrentHashMap<String, CompletableFuture<AirQualityWrapper>>()
 
     override fun requestWeather(
         context: Context,
@@ -80,14 +100,7 @@ class NasaGeosCfAqiService @Inject constructor(
         }
 
         return Observable.fromCallable {
-            val airQuality = try {
-                fetchNasaGeosCfSlice(location.latitude, location.longitude)
-            } catch (nasaError: Throwable) {
-                LogHelper.log(
-                    msg = "NASA GEOS-CF fallback to Open-Meteo CAMS: ${nasaError.message}"
-                )
-                fetchOpenMeteoCamsFallback(location.latitude, location.longitude)
-            }
+            val airQuality = fetchCoalescedAirQuality(location.latitude, location.longitude)
             WeatherWrapper(airQuality = airQuality)
         }.subscribeOn(Schedulers.io()).onErrorResumeNext { error ->
             Observable.just(
@@ -98,14 +111,56 @@ class NasaGeosCfAqiService @Inject constructor(
         }
     }
 
+    private fun fetchCoalescedAirQuality(latitude: Double, longitude: Double): AirQualityWrapper {
+        val cacheKey = String.format(Locale.US, "%.2f_%.2f", latitude, longitude)
+        val now = System.currentTimeMillis()
+        resultCache[cacheKey]?.let { cached ->
+            if (now - cached.fetchedAtMs in 0L until RESULT_CACHE_TTL_MS) {
+                return cached.wrapper
+            }
+        }
+
+        val mine = CompletableFuture<AirQualityWrapper>()
+        val existing = inFlightRequests.putIfAbsent(cacheKey, mine)
+        if (existing != null) {
+            return try {
+                existing.get()
+            } catch (e: ExecutionException) {
+                throw e.cause ?: e
+            }
+        }
+
+        return try {
+            val fresh = try {
+                fetchNasaGeosCfSlice(latitude, longitude)
+            } catch (nasaError: Throwable) {
+                LogHelper.log(
+                    msg = "NASA GEOS-CF fallback to Open-Meteo CAMS: ${nasaError.message}"
+                )
+                fetchOpenMeteoCamsFallback(latitude, longitude)
+            }
+            resultCache[cacheKey] = CachedAqi(fresh, System.currentTimeMillis())
+            mine.complete(fresh)
+            fresh
+        } catch (t: Throwable) {
+            mine.completeExceptionally(t)
+            throw t
+        } finally {
+            inFlightRequests.remove(cacheKey, mine)
+        }
+    }
+
     private fun fetchNasaGeosCfSlice(latitude: Double, longitude: Double): AirQualityWrapper {
         val nowMs = System.currentTimeMillis()
-        val probeStartMs = runCatching {
+        val cachedStart = cachedProbe?.takeIf { nowMs - it.fetchedAtMs in 0L until PROBE_CACHE_TTL_MS }?.probeStartMs
+        val probeStartMs = cachedStart ?: runCatching {
             val probeUrl = NasaGeosCfAsciiParser.buildTimeProbeUrl(latitude, longitude)
             executeGet(probeClient, probeUrl, "text/plain, */*").let { body ->
                 NasaGeosCfAsciiParser.parseProbeStartEpochMs(body)
             }
-        }.getOrNull()
+        }.getOrNull()?.also { startMs ->
+            cachedProbe = CachedProbe(startMs, nowMs)
+        }
 
         val startIdx = if (probeStartMs != null) {
             (((nowMs - probeStartMs) / 3_600_000L).toInt() - 12).coerceIn(0, 71)
@@ -163,5 +218,7 @@ class NasaGeosCfAqiService @Inject constructor(
 
     companion object {
         private const val SLICE_HOURS = 48
+        private const val RESULT_CACHE_TTL_MS = 60_000L
+        private const val PROBE_CACHE_TTL_MS = 60L * 60L * 1000L
     }
 }

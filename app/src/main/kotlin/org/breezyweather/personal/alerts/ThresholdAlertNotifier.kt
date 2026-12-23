@@ -76,16 +76,18 @@ object ThresholdAlertNotifier {
         if (!hasNotificationPermission(context)) return false
         createChannel(context)
 
-        val peakTimeText = Date(trigger.peakTimestampEpochMs).getFormattedTime(
-            location = location,
-            context = context,
-            twelveHour = context.is12Hour
+        val tz = location.timeZone
+        val twelveHour = context.is12Hour
+        val peakTimeText = ThresholdAlertEvaluator.formatNaturalHour(
+            epochMs = trigger.peakTimestampEpochMs,
+            timeZone = tz,
+            twelveHour = twelveHour
         )
-        val timeWindowText = formatTimeWindow(context, location, trigger, peakTimeText)
+        val timeWindowText = formatTimeWindow(context, tz, twelveHour, trigger, peakTimeText)
         val headline = ThresholdAlertEvaluator.formatGoogleHeadline(
             trigger = trigger,
             peakTimeText = peakTimeText,
-            timeZone = location.timeZone
+            timeZone = tz
         )
         val subtitle = ThresholdAlertEvaluator.formatGoogleSubtitle(
             trigger = trigger,
@@ -124,7 +126,7 @@ object ThresholdAlertNotifier {
             setStyle(
                 NotificationCompat.BigTextStyle()
                     .setBigContentTitle(headline)
-                    .bigText("$subtitle\n\n$expandedBody")
+                    .bigText(expandedBody)
             )
             setGroup(GROUP_KEY_THRESHOLD_ALERTS)
             setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_ALL)
@@ -148,20 +150,28 @@ object ThresholdAlertNotifier {
 
         val placeName = location?.getPlace(context) ?: "Santo Tomas"
         val tz = location?.timeZone ?: TimeZone.getDefault()
-        val samplePeakTs = System.currentTimeMillis() + 3L * ThresholdAlertEvaluator.HOUR_MS
+        val twelveHour = context.is12Hour
+        val samplePeakTs = ThresholdAlertEvaluator.roundToNearestHourMs(
+            System.currentTimeMillis() + 3L * ThresholdAlertEvaluator.HOUR_MS
+        )
         val sampleEndTs = samplePeakTs + 2L * ThresholdAlertEvaluator.HOUR_MS
+
+        val cleanPrimaryName = ThresholdAlertEvaluator.humanModelName(primaryModelName)
+        val cleanSecondaryName = secondaryModelName?.takeIf { it.isNotBlank() }?.let {
+            ThresholdAlertEvaluator.humanModelName(it)
+        }
 
         val primaryReading = RainModelPeakReading(
             modelId = LocationAlertConfig.DEFAULT_RAIN_PRIMARY_MODEL_ID,
-            modelName = primaryModelName,
-            shortName = ThresholdAlertEvaluator.shortModelLabel(primaryModelName),
+            modelName = cleanPrimaryName,
+            shortName = ThresholdAlertEvaluator.shortModelLabel(cleanPrimaryName),
             peakIntensityMmH = 4.2,
             peakProbPct = 80,
             probSourceName = ThresholdAlertRunner.OPEN_METEO_FALLBACK_LABEL,
             peakTimestampEpochMs = samplePeakTs,
             triggered = true
         )
-        val secondaryReading = secondaryModelName?.takeIf { it.isNotBlank() }?.let { secName ->
+        val secondaryReading = cleanSecondaryName?.let { secName ->
             RainModelPeakReading(
                 modelId = LocationAlertConfig.DEFAULT_RAIN_SECONDARY_MODEL_ID,
                 modelName = secName,
@@ -177,30 +187,22 @@ object ThresholdAlertNotifier {
             locationId = location?.formattedId ?: "test",
             locationName = placeName,
             metricType = ThresholdMetricType.RAIN,
-            modelName = primaryModelName,
+            modelName = cleanPrimaryName,
             peakValue = 4.2,
             secondaryPeakValue = 80.0,
             peakTimestampEpochMs = samplePeakTs,
             isCurrent = false,
             windowStartEpochMs = samplePeakTs,
             windowEndEpochMs = sampleEndTs,
-            matchedRuleText = "Threshold: ≥ 5.0 mm/h or ≥ 70% within 12h · Mode: Either model warns",
+            matchedRuleText = "",
             rainPrimaryReading = primaryReading,
             rainSecondaryReading = secondaryReading,
             dualModelMode = if (secondaryReading != null) DualModelTriggerMode.EITHER else null,
             postPeakHint = "then cloudy",
-            honestSourceAttribution = if (secondaryReading != null) {
-                "$primaryModelName + ${secondaryReading.modelName} · Rain %: ${ThresholdAlertRunner.OPEN_METEO_FALLBACK_LABEL}"
-            } else {
-                "$primaryModelName (mm/h) · ${ThresholdAlertRunner.OPEN_METEO_FALLBACK_LABEL} (Rain %)"
-            }
+            honestSourceAttribution = cleanPrimaryName
         )
-        val peakTimeText = Date(samplePeakTs).getFormattedTime(
-            location = location,
-            context = context,
-            twelveHour = context.is12Hour
-        )
-        val timeWindowText = formatTimeWindow(context, location, sampleTrigger, peakTimeText)
+        val peakTimeText = ThresholdAlertEvaluator.formatNaturalHour(samplePeakTs, tz, twelveHour)
+        val timeWindowText = formatTimeWindow(context, tz, twelveHour, sampleTrigger, peakTimeText)
         val headline = ThresholdAlertEvaluator.formatGoogleHeadline(sampleTrigger, peakTimeText, tz)
         val subtitle = ThresholdAlertEvaluator.formatGoogleSubtitle(sampleTrigger, timeWindowText)
         val expandedBody = ThresholdAlertEvaluator.formatExpandedBody(sampleTrigger, timeWindowText)
@@ -223,8 +225,8 @@ object ThresholdAlertNotifier {
             setContentText(subtitle)
             setStyle(
                 NotificationCompat.BigTextStyle()
-                    .setBigContentTitle("$headline (Preview)")
-                    .bigText("$subtitle\n\n$expandedBody")
+                    .setBigContentTitle(headline)
+                    .bigText(expandedBody)
             )
             setGroup(GROUP_KEY_THRESHOLD_ALERTS)
             setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_ALL)
@@ -359,16 +361,17 @@ object ThresholdAlertNotifier {
 
     private fun formatTimeWindow(
         context: Context,
-        location: Location?,
+        timeZone: TimeZone,
+        twelveHour: Boolean,
         trigger: ThresholdAlertTrigger,
         peakTimeText: String,
     ): String {
         if (trigger.isCurrent) {
             if (ThresholdAlertEvaluator.shouldShowOngoingEndTime(trigger)) {
-                val endText = Date(trigger.windowEndEpochMs).getFormattedTime(
-                    location = location,
-                    context = context,
-                    twelveHour = context.is12Hour
+                val endText = ThresholdAlertEvaluator.formatNaturalHour(
+                    epochMs = trigger.windowEndEpochMs,
+                    timeZone = timeZone,
+                    twelveHour = twelveHour
                 )
                 if (endText.isNotBlank() && endText != peakTimeText) {
                     return context.getString(R.string.personal_alerts_time_now_until, endText)
@@ -377,17 +380,12 @@ object ThresholdAlertNotifier {
             return context.getString(R.string.personal_alerts_time_now)
         }
         return if (trigger.windowEndEpochMs > trigger.windowStartEpochMs) {
-            val startText = Date(trigger.windowStartEpochMs).getFormattedTime(
-                location = location,
-                context = context,
-                twelveHour = context.is12Hour
+            ThresholdAlertEvaluator.formatNaturalHourWindow(
+                startEpochMs = trigger.windowStartEpochMs,
+                endEpochMs = trigger.windowEndEpochMs,
+                timeZone = timeZone,
+                twelveHour = twelveHour
             )
-            val endText = Date(trigger.windowEndEpochMs).getFormattedTime(
-                location = location,
-                context = context,
-                twelveHour = context.is12Hour
-            )
-            "$startText – $endText"
         } else {
             peakTimeText
         }

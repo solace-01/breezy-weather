@@ -63,6 +63,9 @@ import org.breezyweather.common.extensions.toCalendarWithTimeZone
 import org.breezyweather.common.extensions.toDate
 import org.breezyweather.common.extensions.toTimezoneSpecificHour
 import org.breezyweather.domain.weather.model.getDescription
+// --- PERSONAL FORK HOOKUP ---
+import org.breezyweather.personal.ui.common.SunMoonAstroCache
+// --- END PERSONAL FORK HOOKUP ---
 import org.breezyweather.ui.common.charts.compose.EphemerisChart
 import org.breezyweather.ui.common.widgets.Material3ExpressiveCardListItem
 import org.breezyweather.ui.common.widgets.astro.MoonPhaseView
@@ -166,12 +169,28 @@ fun EphemerisChart(
         }.time.toTimezoneSpecificHour(location.timeZone, 0)
     }
 
-    val mappedSunValues = remember(today) {
-        getMappedAstroValues(location, sunTimes, isSun = true, startingDate, endingDate)
+    val mappedSunValues = remember(today, location.latitude, location.longitude) {
+        SunMoonAstroCache.getOrCompute(
+            latitude = location.latitude,
+            longitude = location.longitude,
+            startMs = startingDate.time,
+            endMs = endingDate.time,
+            isSun = true
+        ) {
+            getMappedAstroValues(location, sunTimes, isSun = true, startingDate, endingDate)
+        }
     }
 
-    val mappedMoonValues = remember(today) {
-        getMappedAstroValues(location, moonTimes, isSun = false, startingDate, endingDate)
+    val mappedMoonValues = remember(today, location.latitude, location.longitude) {
+        SunMoonAstroCache.getOrCompute(
+            latitude = location.latitude,
+            longitude = location.longitude,
+            startMs = startingDate.time,
+            endMs = endingDate.time,
+            isSun = false
+        ) {
+            getMappedAstroValues(location, moonTimes, isSun = false, startingDate, endingDate)
+        }
     }
 
     val modelProducer = remember { CartesianChartModelProducer() }
@@ -195,10 +214,8 @@ fun EphemerisChart(
         }
     }
 
-    EphemerisChart(
-        location,
-        modelProducer,
-        { _, value, _ ->
+    val endAxisFormatter = remember(context.currentLocale) {
+        com.patrykandpatrick.vico.compose.cartesian.data.CartesianValueFormatter { _, value, _ ->
             // Hack
             TemperatureUnit.CELSIUS.format(
                 context = context,
@@ -207,8 +224,10 @@ fun EphemerisChart(
                 unitWidth = UnitWidth.NARROW,
                 locale = context.currentLocale
             )
-        },
-        lineColors = if (mappedMoonValues.isNotEmpty()) {
+        }
+    }
+    val lineColors = remember(mappedMoonValues.isNotEmpty()) {
+        if (mappedMoonValues.isNotEmpty()) {
             persistentListOf(
                 MaterialWeatherThemeDelegate.getBrighterColor(MeteorShowerImplementor.themeColor), // Moon
                 SunImplementor.themeColor // Sun
@@ -217,7 +236,13 @@ fun EphemerisChart(
             persistentListOf(
                 SunImplementor.themeColor // Sun
             )
-        },
+        }
+    }
+    EphemerisChart(
+        location,
+        modelProducer,
+        endAxisFormatter,
+        lineColors = lineColors,
         startingDate = startingDate.time,
         endingDate = endingDate.time
     )

@@ -40,6 +40,32 @@ class ChartScrubHolder {
         _activeIndexFlow.value = if (normalized == NO_SELECTION) null else normalized
     }
 
+    /**
+     * Resolves [rawX] against [timestamps] (O(1) exact map lookup or O(log N) binary search),
+     * synchronizes [activeIndex] to the exact snapped slot, and returns that snapped index.
+     * Used by BOTH marker visibility listeners and floating pill value formatters so the top
+     * readout card and floating marker pill can never disagree on hour or value.
+     */
+    fun syncFromRawX(
+        rawX: Long?,
+        timestamps: List<Long>,
+        indexByTimestamp: Map<Long, Int>? = null,
+        toleranceMs: Long = Long.MAX_VALUE,
+    ): Int {
+        if (rawX == null || timestamps.isEmpty()) {
+            clear()
+            return NO_SELECTION
+        }
+        val resolvedIdx = indexByTimestamp?.get(rawX)
+            ?: snapTimestampToIndex(
+                timestamps = timestamps,
+                targetX = rawX,
+                toleranceMs = toleranceMs
+            )
+        updateIndex(resolvedIdx)
+        return resolvedIdx
+    }
+
     fun clear() {
         updateIndex(NO_SELECTION)
     }
