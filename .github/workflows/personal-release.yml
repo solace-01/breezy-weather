@@ -149,9 +149,9 @@ jobs:
           ./gradlew assembleBasicRelease -PpersonalReleaseRevision=${{ steps.meta.outputs.revision }}
         env:
           PERSONAL_KEYSTORE_PATH: app/personal-release.jks
-          PERSONAL_KEYSTORE_PASSWORD: ${{ secrets.PERSONAL_KEYSTORE_PASSWORD }}
-          PERSONAL_KEY_ALIAS: ${{ secrets.PERSONAL_KEY_ALIAS }}
-          PERSONAL_KEY_PASSWORD: ${{ secrets.PERSONAL_KEY_PASSWORD }}
+          PERSONAL_KEYSTORE_PASSWORD: ${{ secrets.PERSONAL_KEYSTORE_PASSWORD || secrets.RELEASE_KEYSTORE_PASSWORD }}
+          PERSONAL_KEY_ALIAS: ${{ secrets.PERSONAL_KEY_ALIAS || secrets.RELEASE_KEY_ALIAS }}
+          PERSONAL_KEY_PASSWORD: ${{ secrets.PERSONAL_KEY_PASSWORD || secrets.RELEASE_KEY_PASSWORD }}
           RELEASE_KEYSTORE_PATH: app/personal-release.jks
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
