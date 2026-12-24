@@ -46,7 +46,9 @@ class DetailsViewModel @Inject constructor(
         it.id == savedStateHandle.get<String>(DetailsActivity.KEY_CURRENT_PAGE)
     } ?: DetailScreen.TAG_CONDITIONS
 
-    private val _uiState = MutableStateFlow(DetailsUiState())
+    // --- PERSONAL FORK HOOKUP ---
+    private val _uiState = MutableStateFlow(DetailsUiState(selectedChart = selectedChart))
+    // --- END PERSONAL FORK HOOKUP ---
     val uiState: StateFlow<DetailsUiState> = _uiState.asStateFlow()
 
     init {

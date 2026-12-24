@@ -99,10 +99,12 @@ import org.breezyweather.common.options.appearance.DetailScreen
 import org.breezyweather.domain.settings.SettingsManager
 // --- PERSONAL FORK HOOKUP ---
 import org.breezyweather.personal.ui.common.ModelIndicatorChip
+import org.breezyweather.personal.ui.common.PrecomputedTemperatureScrubItem
 import org.breezyweather.personal.ui.common.PrecipitationSectionSourceHeader
 import org.breezyweather.personal.ui.common.ScrubbedHeaderSlot
 import org.breezyweather.personal.ui.common.rememberChartScrubHolder
 import org.breezyweather.personal.ui.common.rememberIndexedMarkerListener
+import org.breezyweather.personal.ui.common.rememberPrecomputedTemperatureSlots
 import org.breezyweather.personal.ui.uncertainty.EnsembleSpreadChartHost
 import org.breezyweather.personal.ui.uncertainty.SpreadMetric
 // --- END PERSONAL FORK HOOKUP ---
@@ -152,9 +154,18 @@ fun DetailsConditions(
         }.toImmutableMap()
     }
     // --- PERSONAL FORK HOOKUP ---
+    val showRealTemp = selectedChart != DetailScreen.TAG_FEELS_LIKE
     val scrubKeys = remember(mappedValues) { mappedValues.keys.toList() }
     val scrubHolder = rememberChartScrubHolder(scrubKeys)
     val markerVisibilityListener = rememberIndexedMarkerListener(scrubKeys, scrubHolder)
+    val precomputedTempSlots = rememberPrecomputedTemperatureSlots(
+        location = location,
+        scrubKeys = scrubKeys,
+        mappedValues = mappedValues,
+        showRealTemp = showRealTemp,
+        temperatureUnit = temperatureUnit
+    )
+    val keepSpaceForSubtext = normals?.daytimeTemperature != null || normals?.nighttimeTemperature != null
     // --- END PERSONAL FORK HOOKUP ---
 
     val mappedProbabilityValues = remember(hourlyList) {
@@ -189,15 +200,23 @@ fun DetailsConditions(
         item {
             // --- PERSONAL FORK HOOKUP ---
             ScrubbedHeaderSlot(scrubHolder) { idx ->
-                val activeItem = scrubKeys.getOrNull(idx)?.let { ts -> mappedValues[ts]?.let { Date(ts) to it } }
-                TemperatureHeader(
-                    location,
-                    daily,
-                    activeItem,
-                    selectedChart != DetailScreen.TAG_FEELS_LIKE,
-                    normals,
-                    temperatureUnit
-                )
+                val precomputed = precomputedTempSlots.getOrNull(idx)
+                if (precomputed != null) {
+                    PrecomputedTemperatureScrubItem(
+                        slot = precomputed,
+                        showRealTemp = showRealTemp,
+                        keepSpaceForSubtext = keepSpaceForSubtext
+                    )
+                } else {
+                    TemperatureHeader(
+                        location,
+                        daily,
+                        null,
+                        showRealTemp,
+                        normals,
+                        temperatureUnit
+                    )
+                }
             }
             // --- END PERSONAL FORK HOOKUP ---
         }
@@ -808,7 +827,7 @@ private fun TemperatureChart(
 ) {
     val context = LocalContext.current
 
-    val provider = ResourcesProviderFactory.newInstance
+    val provider = remember { ResourcesProviderFactory.newInstance }
     val step = temperatureUnit.chartStep
     val minY = remember(mappedValues, showRealTemp, normals) {
         if (showRealTemp) {
@@ -841,6 +860,9 @@ private fun TemperatureChart(
 
     val modelProducer = remember { CartesianChartModelProducer() }
     val iconSizePx = with(LocalDensity.current) { IconCartesianMarker.DEFAULT_ICON_SIZE.roundToPx() }
+    val topIconBitmapCache = remember(provider, iconSizePx) {
+        HashMap<Pair<WeatherCode, Boolean>, androidx.compose.ui.graphics.ImageBitmap>(8)
+    }
 
     LaunchedEffect(mappedValues, showRealTemp) {
         modelProducer.runTransaction {
@@ -873,13 +895,15 @@ private fun TemperatureChart(
         theDay = daily.date,
         maxY = maxY,
         topIconValues = remember(mappedValues) { mappedValues.keys.toImmutableList() },
-        topIconProvider = remember(mappedValues, iconSizePx) {
+        topIconProvider = remember(mappedValues, topIconBitmapCache) {
             { x: Long ->
                 mappedValues[x]?.let { hourly ->
-                    hourly.weatherCode?.let {
-                        ResourceHelper.getWeatherIcon(provider, it, hourly.isDaylight)
-                            .toBitmap(iconSizePx, iconSizePx)
-                            .asImageBitmap()
+                    hourly.weatherCode?.let { code ->
+                        topIconBitmapCache.getOrPut(code to hourly.isDaylight) {
+                            ResourceHelper.getWeatherIcon(provider, code, hourly.isDaylight)
+                                .toBitmap(iconSizePx, iconSizePx)
+                                .asImageBitmap()
+                        }
                     }
                 }
             }
@@ -890,7 +914,7 @@ private fun TemperatureChart(
                     .formatMeasure(context, temperatureUnit, valueWidth = UnitWidth.NARROW, unitWidth = UnitWidth.NARROW)
             }
         },
-        colors = remember {
+        colors = remember(temperatureUnit) {
             persistentListOf(
                 persistentMapOf(
                     47.celsius.toDouble(temperatureUnit).toFloat() to Color(71, 14, 0),
@@ -932,7 +956,7 @@ private fun TemperatureChart(
             }.toImmutableMap()
         },
         minY = minY,
-        endAxisItemPlacer = remember { VerticalAxis.ItemPlacer.step({ step }) },
+        endAxisItemPlacer = remember(step) { VerticalAxis.ItemPlacer.step({ step }) },
         markerVisibilityListener = markerVisibilityListener
     )
 }

@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,9 +92,7 @@ import org.breezyweather.personal.ensemble.EnsembleSpreadSource
 import org.breezyweather.personal.fallback.FallbackMetric
 import org.breezyweather.personal.ui.common.ChartScrubHolder
 import org.breezyweather.personal.ui.common.rememberCachedCartesianValueFormatter
-import org.breezyweather.personal.ui.common.rememberChartScrubHolder
-import org.breezyweather.personal.ui.common.rememberIndexedMarkerListener
-import org.breezyweather.personal.ui.common.snapTimestampToIndex
+import org.breezyweather.personal.ui.common.rememberEpochHourMarkerListener
 import org.breezyweather.sources.personal.panahon.PanahonAtmoService
 import org.breezyweather.ui.common.charts.compose.TimeHorizontalAxisItemPlacer
 import org.breezyweather.ui.theme.ThemeManager
@@ -114,8 +113,9 @@ import org.breezyweather.unit.temperature.TemperatureUnit
 import org.breezyweather.unit.temperature.toTemperature
 import java.util.Calendar
 import java.util.Date
-import kotlin.math.abs
+import java.util.TimeZone
 import kotlin.math.max
+import kotlin.math.roundToLong
 
 /**
  * Wraps an upstream hourly detail chart (Temperature, Precipitation, Wind, Humidity, or Pressure)
@@ -295,7 +295,8 @@ fun EnsembleSpreadChartHost(
                     temperatureUnit,
                     precipitationUnit,
                     speedUnit,
-                    pressureUnit
+                    pressureUnit,
+                    location.timeZone
                 ) {
                     if (isNativeEnsemble) {
                         emptyList()
@@ -306,7 +307,8 @@ fun EnsembleSpreadChartHost(
                             temperatureUnit = temperatureUnit,
                             precipitationUnit = precipitationUnit,
                             speedUnit = speedUnit,
-                            pressureUnit = pressureUnit
+                            pressureUnit = pressureUnit,
+                            timeZone = location.timeZone
                         )
                     }
                 }
@@ -355,7 +357,8 @@ fun EnsembleSpreadChartHost(
                     temperatureUnit,
                     precipitationUnit,
                     speedUnit,
-                    pressureUnit
+                    pressureUnit,
+                    location.timeZone
                 ) {
                     val yStep = metricStep(
                         metric = metric,
@@ -372,7 +375,8 @@ fun EnsembleSpreadChartHost(
                             dayEndMs = endingDate.time,
                             valueConverter = { it.celsius.toDouble(temperatureUnit) },
                             yStep = yStep,
-                            primaryPoints = primaryPoints
+                            primaryPoints = primaryPoints,
+                            timeZone = location.timeZone
                         )
                         SpreadMetric.PRECIPITATION -> EnsembleSpreadExtractor.extractForDay(
                             entry = state.entry,
@@ -382,7 +386,8 @@ fun EnsembleSpreadChartHost(
                             valueConverter = { it.millimeters.toDouble(precipitationUnit) },
                             minPositiveMaxY = precipScale?.first ?: 3.0.millimeters.toDouble(precipitationUnit),
                             yStep = precipScale?.second ?: yStep,
-                            primaryPoints = primaryPoints
+                            primaryPoints = primaryPoints,
+                            timeZone = location.timeZone
                         )
                         SpreadMetric.WIND -> EnsembleSpreadExtractor.extractForDay(
                             entry = state.entry,
@@ -392,7 +397,8 @@ fun EnsembleSpreadChartHost(
                             valueConverter = { it.metersPerSecond.toDouble(speedUnit) },
                             minPositiveMaxY = 15.0.metersPerSecond.toDouble(speedUnit),
                             yStep = yStep,
-                            primaryPoints = primaryPoints
+                            primaryPoints = primaryPoints,
+                            timeZone = location.timeZone
                         )
                         SpreadMetric.HUMIDITY -> EnsembleSpreadExtractor.extractForDay(
                             entry = state.entry,
@@ -401,7 +407,8 @@ fun EnsembleSpreadChartHost(
                             dayEndMs = endingDate.time,
                             valueConverter = { it },
                             yStep = yStep,
-                            primaryPoints = primaryPoints
+                            primaryPoints = primaryPoints,
+                            timeZone = location.timeZone
                         )
                         SpreadMetric.PRESSURE -> {
                             val stdPressure = PressureUnit.STANDARD.pascals.toDouble(pressureUnit)
@@ -414,7 +421,8 @@ fun EnsembleSpreadChartHost(
                                 yStep = yStep,
                                 defaultMinY = stdPressure - yStep * 1.6,
                                 defaultMaxY = stdPressure + yStep * 1.6,
-                                primaryPoints = primaryPoints
+                                primaryPoints = primaryPoints,
+                                timeZone = location.timeZone
                             )
                         }
                     }
@@ -525,19 +533,24 @@ private fun EnsembleUncertaintyChartContent(
         else -> spreadAccentColor
     }
 
-    val unifiedSlots = remember(series, isOverlayMode) {
-        EnsembleSpreadExtractor.buildUnifiedScrubSlots(series, isOverlayMode)
+    val unifiedSlots = remember(series, isOverlayMode, location.timeZone) {
+        EnsembleSpreadExtractor.buildUnifiedScrubSlots(series, isOverlayMode, location.timeZone)
     }
-    val slotTimestamps = remember(unifiedSlots) { unifiedSlots.map { it.timestampEpochMs } }
-    val slotIndexByTimestamp = remember(slotTimestamps) {
-        HashMap<Long, Int>(slotTimestamps.size).apply {
-            slotTimestamps.forEachIndexed { idx, ts -> putIfAbsent(ts, idx) }
-        }
+    val slotsByEpochHour = remember(unifiedSlots) {
+        EnsembleSpreadExtractor.buildScrubSlotMapByEpochHour(unifiedSlots)
     }
-    // Isolated index state so scrubbing ONLY recomposes SpreadReadoutCard, not the chart host.
-    val scrubHolder = rememberChartScrubHolder(series, isOverlayMode)
-    val markerVisibilityListener = rememberIndexedMarkerListener(
-        timestamps = slotTimestamps,
+    val sortedEpochHours = remember(unifiedSlots) { unifiedSlots.map { it.epochHour } }
+
+    // Single stable scrub holder so Vico's marker listener and valueFormatter never hold an
+    // orphaned instance across series updates; cleared cleanly whenever day/series changes.
+    val scrubHolder = remember { ChartScrubHolder() }
+    LaunchedEffect(series, isOverlayMode) {
+        scrubHolder.clear()
+    }
+    val markerVisibilityListener = rememberEpochHourMarkerListener(
+        sortedEpochHours = sortedEpochHours,
+        availableEpochHours = slotsByEpochHour.keys,
+        timeZone = location.timeZone,
         scrubHolder = scrubHolder
     )
 
@@ -576,27 +589,37 @@ private fun EnsembleUncertaintyChartContent(
         formatValue(value)
     }
 
-    val slotTimeLabels = remember(unifiedSlots, location, is12Hour) {
-        unifiedSlots.map { slot ->
-            Date(slot.timestampEpochMs).getFormattedTime(location, context, is12Hour)
+    val slotTimeLabelsByEpochHour = remember(unifiedSlots, location, is12Hour) {
+        HashMap<Long, String>(unifiedSlots.size).apply {
+            unifiedSlots.forEach { slot ->
+                put(slot.epochHour, Date(slot.timestampEpochMs).getFormattedTime(location, context, is12Hour))
+            }
         }
     }
-    val markerLabelsByIndex = remember(unifiedSlots, slotTimeLabels, formatValue) {
-        unifiedSlots.mapIndexed { idx, slot ->
-            val time = slotTimeLabels.getOrElse(idx) { "" }
-            "$time · ${formatValue(slot.headlineValue)}"
+    val markerLabelsByEpochHour = remember(unifiedSlots, slotTimeLabelsByEpochHour, formatValue) {
+        HashMap<Long, String>(unifiedSlots.size).apply {
+            unifiedSlots.forEach { slot ->
+                val time = slotTimeLabelsByEpochHour[slot.epochHour].orEmpty()
+                put(slot.epochHour, "$time · ${formatValue(slot.headlineValue)}")
+            }
         }
     }
-    val markerFormatter = remember(scrubHolder, slotTimestamps, slotIndexByTimestamp, markerLabelsByIndex) {
+    val currentSortedEpochHours by rememberUpdatedState(sortedEpochHours)
+    val currentAvailableEpochHours by rememberUpdatedState(slotsByEpochHour.keys)
+    val currentMarkerLabelsByEpochHour by rememberUpdatedState(markerLabelsByEpochHour)
+    val currentTimeZone by rememberUpdatedState(location.timeZone)
+
+    val markerFormatter = remember(scrubHolder) {
         DefaultCartesianMarker.ValueFormatter { _, targets ->
-            val x = targets.firstOrNull()?.x?.takeIf { it.isFinite() }?.toLong()
+            val x = targets.firstOrNull()?.x?.takeIf { it.isFinite() }?.roundToLong()
                 ?: return@ValueFormatter ""
-            val idx = scrubHolder.syncFromRawX(
-                rawX = x,
-                timestamps = slotTimestamps,
-                indexByTimestamp = slotIndexByTimestamp
+            val epochHour = scrubHolder.syncFromEpochMs(
+                rawEpochMs = x,
+                sortedEpochHours = currentSortedEpochHours,
+                availableEpochHours = currentAvailableEpochHours,
+                timeZone = currentTimeZone
             )
-            markerLabelsByIndex.getOrNull(idx) ?: ""
+            currentMarkerLabelsByEpochHour[epochHour].orEmpty()
         }
     }
 
@@ -683,8 +706,8 @@ private fun EnsembleUncertaintyChartContent(
     Column(modifier = Modifier.fillMaxWidth()) {
         SpreadReadoutCard(
             series = series,
-            unifiedSlots = unifiedSlots,
-            slotTimeLabels = slotTimeLabels,
+            slotsByEpochHour = slotsByEpochHour,
+            slotTimeLabelsByEpochHour = slotTimeLabelsByEpochHour,
             isOverlayMode = isOverlayMode,
             activeModelName = activeModelName,
             scrubHolder = scrubHolder,
@@ -760,8 +783,8 @@ private fun EnsembleUncertaintyChartContent(
 @Composable
 private fun SpreadReadoutCard(
     series: SpreadDaySeries,
-    unifiedSlots: List<UnifiedSpreadScrubSlot>,
-    slotTimeLabels: List<String>,
+    slotsByEpochHour: Map<Long, UnifiedSpreadScrubSlot>,
+    slotTimeLabelsByEpochHour: Map<Long, String>,
     isOverlayMode: Boolean,
     activeModelName: String,
     scrubHolder: ChartScrubHolder,
@@ -770,8 +793,12 @@ private fun SpreadReadoutCard(
 ) {
     val modelLabel = EnsembleModelLabels.displayName(series.modelId)
 
-    val activeIdx = scrubHolder.activeIndex
-    val activeSlot = unifiedSlots.getOrNull(activeIdx)
+    val activeEpochHour = scrubHolder.activeEpochHour
+    val activeSlot = if (activeEpochHour != ChartScrubHolder.NO_EPOCH_HOUR) {
+        slotsByEpochHour[activeEpochHour]
+    } else {
+        null
+    }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -805,7 +832,7 @@ private fun SpreadReadoutCard(
             }
         } else {
             val stats = activeSlot.ensembleStats
-            val timeText = slotTimeLabels.getOrElse(activeIdx) { "" }
+            val timeText = slotTimeLabelsByEpochHour[activeSlot.epochHour].orEmpty()
             val primaryValue = activeSlot.primaryValue
             Column(
                 modifier = Modifier
@@ -1006,6 +1033,7 @@ private fun extractPrimaryPoints(
     precipitationUnit: PrecipitationUnit,
     speedUnit: SpeedUnit,
     pressureUnit: PressureUnit,
+    timeZone: TimeZone,
 ): List<PrimaryChartPoint> {
     return hourlyList.mapNotNull { hourly ->
         val rawValue = when (metric) {
@@ -1017,10 +1045,10 @@ private fun extractPrimaryPoints(
         } ?: return@mapNotNull null
 
         if (!rawValue.isFinite()) return@mapNotNull null
-        // Align to minute boundary so Vico's xStep stays >= 60s when combining Mode B series.
-        val minuteAlignedTs = (hourly.date.time / 60_000L) * 60_000L
+        // Snap strictly to location-timezone hour boundary so Mode B primary & ensemble share exact epochHour keys.
+        val hourAlignedTs = EnsembleSpreadExtractor.snapToLocationHourMs(hourly.date.time, timeZone)
         PrimaryChartPoint(
-            timestampEpochMs = minuteAlignedTs,
+            timestampEpochMs = hourAlignedTs,
             value = rawValue
         )
     }

@@ -2,6 +2,8 @@ package org.breezyweather.personal.ui.uncertainty
 
 import org.breezyweather.personal.ensemble.EnsembleForecastCacheEntry
 import org.breezyweather.personal.ensemble.PercentileStats
+import org.breezyweather.personal.ui.common.epochMsToSnappedEpochHour
+import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -38,8 +40,9 @@ data class SpreadDaySeries(
 
 /**
  * Single source-of-truth scrub slot shared by BOTH the top [SpreadReadoutCard] AND the floating
- * blue marker pill on [EnsembleUncertaintyChart]. Both UI surfaces read [timestampEpochMs] and
- * [headlineValue] from the exact same slot index so they can never disagree.
+ * blue marker pill on [EnsembleUncertaintyChart]. Keyed strictly by exact snapped [epochHour]
+ * (in the location's timezone) so both surfaces always read the identical timestamp and value
+ * even when primary and ensemble series have different start hours or lengths.
  */
 data class UnifiedSpreadScrubSlot(
     val index: Int,
@@ -47,6 +50,7 @@ data class UnifiedSpreadScrubSlot(
     val primaryValue: Double?,
     val ensembleStats: PercentileStats,
     val headlineValue: Double,
+    val epochHour: Long = epochMsToSnappedEpochHour(timestampEpochMs),
 )
 
 /**
@@ -55,6 +59,31 @@ data class UnifiedSpreadScrubSlot(
  * user's selected display unit.
  */
 object EnsembleSpreadExtractor {
+
+    private const val HOUR_MS = 3_600_000L
+    private const val HALF_HOUR_MS = 1_800_000L
+    private val UTC_TIME_ZONE: TimeZone = TimeZone.getTimeZone("UTC")
+
+    /**
+     * Snaps [timestampEpochMs] to the nearest whole hour in [timeZone].
+     */
+    fun snapToLocationHourMs(
+        timestampEpochMs: Long,
+        timeZone: TimeZone = UTC_TIME_ZONE,
+    ): Long {
+        val offsetMs = timeZone.getOffset(timestampEpochMs).toLong()
+        val localMs = timestampEpochMs + offsetMs
+        val snappedLocalMs = Math.floorDiv(localMs + HALF_HOUR_MS, HOUR_MS) * HOUR_MS
+        return snappedLocalMs - offsetMs
+    }
+
+    /**
+     * Converts [timestampEpochMs] to a canonical, monotonic `epochHour` key in [timeZone].
+     */
+    fun toEpochHour(
+        timestampEpochMs: Long,
+        timeZone: TimeZone = UTC_TIME_ZONE,
+    ): Long = epochMsToSnappedEpochHour(timestampEpochMs, timeZone)
 
     fun hasMetricData(
         entry: EnsembleForecastCacheEntry?,
@@ -89,30 +118,37 @@ object EnsembleSpreadExtractor {
         defaultMinY: Double? = null,
         defaultMaxY: Double? = null,
         primaryPoints: List<PrimaryChartPoint> = emptyList(),
+        timeZone: TimeZone = UTC_TIME_ZONE,
     ): SpreadDaySeries? {
         if (entry == null || entry.hourly.isEmpty()) return null
 
-        val allValid = entry.hourly.mapNotNull { point ->
+        val snappedDayStart = snapToLocationHourMs(dayStartMs, timeZone)
+        val snappedDayEnd = snapToLocationHourMs(dayEndMs, timeZone)
+
+        val allValidByEpochHour = LinkedHashMap<Long, Pair<Long, PercentileStats>>()
+        entry.hourly.forEach { point ->
             val rawStats = when (metric) {
                 SpreadMetric.TEMPERATURE -> point.temperatureC
                 SpreadMetric.PRECIPITATION -> point.precipitationMm
                 SpreadMetric.WIND -> point.windSpeedMs
                 SpreadMetric.HUMIDITY -> point.relativeHumidityStatsPct
                 SpreadMetric.PRESSURE -> point.pressureMslHpa
-            } ?: return@mapNotNull null
+            } ?: return@forEach
 
-            point.timestampEpochMs to rawStats
-        }.sortedBy { it.first }
-
+            val snappedMs = snapToLocationHourMs(point.timestampEpochMs, timeZone)
+            val epochHour = Math.floorDiv(snappedMs, HOUR_MS)
+            allValidByEpochHour[epochHour] = snappedMs to rawStats
+        }
+        val allValid = allValidByEpochHour.values.sortedBy { it.first }
         if (allValid.isEmpty()) return null
 
-        val inWindow = allValid.filter { (ts, _) -> ts in dayStartMs..dayEndMs }
+        val inWindow = allValid.filter { (ts, _) -> ts in snappedDayStart..snappedDayEnd }
         if (inWindow.isEmpty()) return null
 
         val selected = LinkedHashMap<Long, PercentileStats>()
         val firstInWindow = inWindow.first().first
-        if (firstInWindow > dayStartMs) {
-            allValid.lastOrNull { it.first < dayStartMs }?.let { (ts, stats) ->
+        if (firstInWindow > snappedDayStart) {
+            allValid.lastOrNull { it.first < snappedDayStart }?.let { (ts, stats) ->
                 selected[ts] = stats
             }
         }
@@ -120,8 +156,8 @@ object EnsembleSpreadExtractor {
             selected[ts] = stats
         }
         val lastInWindow = inWindow.last().first
-        if (lastInWindow < dayEndMs) {
-            allValid.firstOrNull { it.first > dayEndMs }?.let { (ts, stats) ->
+        if (lastInWindow < snappedDayEnd) {
+            allValid.firstOrNull { it.first > snappedDayEnd }?.let { (ts, stats) ->
                 selected[ts] = stats
             }
         }
@@ -150,19 +186,27 @@ object EnsembleSpreadExtractor {
                 )
             }
 
-        val cleanPrimary = primaryPoints
+        val cleanPrimaryByEpochHour = LinkedHashMap<Long, PrimaryChartPoint>()
+        primaryPoints
             .asSequence()
             .filter { it.value.isFinite() }
             .sortedBy { it.timestampEpochMs }
-            .distinctBy { it.timestampEpochMs }
-            .map { pt ->
-                if (metric == SpreadMetric.HUMIDITY) {
-                    pt.copy(value = pt.value.coerceIn(0.0, 100.0))
-                } else {
-                    pt
+            .forEach { pt ->
+                val snappedMs = snapToLocationHourMs(pt.timestampEpochMs, timeZone)
+                if (snappedMs in snappedDayStart..snappedDayEnd) {
+                    val epochHour = Math.floorDiv(snappedMs, HOUR_MS)
+                    val clampedVal = if (metric == SpreadMetric.HUMIDITY) {
+                        pt.value.coerceIn(0.0, 100.0)
+                    } else {
+                        pt.value
+                    }
+                    cleanPrimaryByEpochHour[epochHour] = PrimaryChartPoint(
+                        timestampEpochMs = snappedMs,
+                        value = clampedVal
+                    )
                 }
             }
-            .toList()
+        val cleanPrimary = cleanPrimaryByEpochHour.values.sortedBy { it.timestampEpochMs }
 
         val safeStep = if (yStep > 0.0 && yStep.isFinite()) yStep else 1.0
         val minP10 = convertedPoints.minOf { it.stats.p10 }
@@ -250,43 +294,76 @@ object EnsembleSpreadExtractor {
     }
 
     /**
-     * Builds the canonical, sorted list of scrub slots for a [SpreadDaySeries].
+     * Builds the canonical, `epochHour`-keyed list of scrub slots for a [SpreadDaySeries].
      *
-     * In Mode B overlay, uses the primary model's exact hourly timestamps paired with the nearest
-     * ensemble percentile snapshot (never dropping slots on 3-hourly or 6-hourly ensemble days),
-     * so both the floating blue marker pill and the top readout card always display the exact same
-     * timestamp and headline value for every index.
+     * In Mode B overlay, takes the sorted union of exact snapped `epochHour`s across BOTH the
+     * primary model series and the ensemble series so EVERY plotted x-coordinate on the chart
+     * resolves to its exact `epochHour` with zero list-position drift — even when primary has
+     * fewer hours (e.g. 18h vs 24h) or starts at a different hour than the ensemble.
      */
     fun buildUnifiedScrubSlots(
         series: SpreadDaySeries,
         isOverlayMode: Boolean,
+        timeZone: TimeZone = UTC_TIME_ZONE,
     ): List<UnifiedSpreadScrubSlot> {
         if (series.points.isEmpty()) return emptyList()
 
+        val ensembleByEpochHour = LinkedHashMap<Long, SpreadChartPoint>(series.points.size)
+        series.points.forEach { pt ->
+            val snappedMs = snapToLocationHourMs(pt.timestampEpochMs, timeZone)
+            val epochHour = Math.floorDiv(snappedMs, HOUR_MS)
+            ensembleByEpochHour[epochHour] = pt.copy(timestampEpochMs = snappedMs)
+        }
+        val sortedEnsemble = ensembleByEpochHour.entries.sortedBy { it.key }
+
         if (isOverlayMode && series.primaryPoints.isNotEmpty()) {
-            return series.primaryPoints.mapIndexed { idx, primaryPt ->
-                val nearestEnsemble = series.points.minBy {
-                    abs(it.timestampEpochMs - primaryPt.timestampEpochMs)
-                }
+            val primaryByEpochHour = LinkedHashMap<Long, PrimaryChartPoint>(series.primaryPoints.size)
+            series.primaryPoints.forEach { pt ->
+                val snappedMs = snapToLocationHourMs(pt.timestampEpochMs, timeZone)
+                val epochHour = Math.floorDiv(snappedMs, HOUR_MS)
+                primaryByEpochHour[epochHour] = pt.copy(timestampEpochMs = snappedMs)
+            }
+
+            val allEpochHours = (primaryByEpochHour.keys + ensembleByEpochHour.keys).sorted()
+            return allEpochHours.mapIndexed { idx, epochHour ->
+                val primaryPt = primaryByEpochHour[epochHour]
+                val ensemblePt = ensembleByEpochHour[epochHour]
+                    ?: sortedEnsemble.minBy { abs(it.key - epochHour) }.value
+                val canonicalTs = primaryPt?.timestampEpochMs ?: ensemblePt.timestampEpochMs
                 UnifiedSpreadScrubSlot(
                     index = idx,
-                    timestampEpochMs = primaryPt.timestampEpochMs,
-                    primaryValue = primaryPt.value,
-                    ensembleStats = nearestEnsemble.stats,
-                    headlineValue = primaryPt.value
+                    timestampEpochMs = canonicalTs,
+                    primaryValue = primaryPt?.value,
+                    ensembleStats = ensemblePt.stats,
+                    headlineValue = primaryPt?.value ?: ensemblePt.stats.mean,
+                    epochHour = epochHour
                 )
             }
         }
 
-        return series.points.mapIndexed { idx, spreadPt ->
+        return sortedEnsemble.mapIndexed { idx, (epochHour, spreadPt) ->
             UnifiedSpreadScrubSlot(
                 index = idx,
                 timestampEpochMs = spreadPt.timestampEpochMs,
                 primaryValue = null,
                 ensembleStats = spreadPt.stats,
-                headlineValue = spreadPt.stats.mean
+                headlineValue = spreadPt.stats.mean,
+                epochHour = epochHour
             )
         }
+    }
+
+    /**
+     * Indexes [slots] strictly by [UnifiedSpreadScrubSlot.epochHour] for O(1) drift-free lookup.
+     */
+    fun buildScrubSlotMapByEpochHour(
+        slots: List<UnifiedSpreadScrubSlot>,
+    ): Map<Long, UnifiedSpreadScrubSlot> {
+        val map = LinkedHashMap<Long, UnifiedSpreadScrubSlot>(slots.size)
+        slots.forEach { slot ->
+            map[slot.epochHour] = slot
+        }
+        return map
     }
 
     /**
@@ -306,9 +383,16 @@ object EnsembleSpreadExtractor {
         targetX: Long,
         isOverlayMode: Boolean,
         toleranceMs: Long = 90L * 60_000L,
+        timeZone: TimeZone = UTC_TIME_ZONE,
     ): Pair<Long, Double>? {
-        val slots = buildUnifiedScrubSlots(series, isOverlayMode)
+        val slots = buildUnifiedScrubSlots(series, isOverlayMode, timeZone)
         if (slots.isEmpty()) return null
+        val targetEpochHour = toEpochHour(targetX, timeZone)
+        val byEpochHour = buildScrubSlotMapByEpochHour(slots)
+        val exact = byEpochHour[targetEpochHour]
+        if (exact != null && abs(exact.timestampEpochMs - targetX) <= toleranceMs) {
+            return exact.timestampEpochMs to exact.headlineValue
+        }
         val nearest = slots.minByOrNull { abs(it.timestampEpochMs - targetX) } ?: return null
         if (abs(nearest.timestampEpochMs - targetX) > toleranceMs) return null
         return nearest.timestampEpochMs to nearest.headlineValue

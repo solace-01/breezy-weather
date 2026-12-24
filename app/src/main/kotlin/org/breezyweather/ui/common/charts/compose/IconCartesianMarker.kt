@@ -86,6 +86,10 @@ class IconCartesianMarker(
     }
     // --- PERSONAL FORK HOOKUP ---
     private val bitmapCache = HashMap<Double, ImageBitmap?>()
+    private var cachedMinX: Double = Double.NaN
+    private var cachedMaxX: Double = Double.NaN
+    private var cachedIconSizePx: Float = Float.NaN
+    private var cachedSelectedX: HashSet<Double> = HashSet()
     // --- END PERSONAL FORK HOOKUP ---
 
     override fun drawOverLayers(
@@ -94,21 +98,26 @@ class IconCartesianMarker(
     ) {
         with(context) {
             val iconSizePx = iconSize.pixels
-            // Reuses the same selection algorithm an axis would use to decide which labels fit,
-            // so icons are skipped the same way labels used to be when there isn't room for all
-            // of them (e.g. on a narrow screen with many hourly values).
-            val selectedValues = itemPlacer.getLabelValues(
-                context = context,
-                visibleXRange = ranges.minX..ranges.maxX,
-                fullXRange = ranges.minX..ranges.maxX,
-                maxLabelWidth = iconSizePx
-            )
+            // --- PERSONAL FORK HOOKUP ---
+            if (cachedMinX != ranges.minX || cachedMaxX != ranges.maxX || cachedIconSizePx != iconSizePx) {
+                val selectedValues = itemPlacer.getLabelValues(
+                    context = context,
+                    visibleXRange = ranges.minX..ranges.maxX,
+                    fullXRange = ranges.minX..ranges.maxX,
+                    maxLabelWidth = iconSizePx
+                )
+                cachedSelectedX = HashSet(selectedValues)
+                cachedMinX = ranges.minX
+                cachedMaxX = ranges.maxX
+                cachedIconSizePx = iconSizePx
+            }
+            // --- END PERSONAL FORK HOOKUP ---
             val iconSizePxInt = iconSizePx.roundToInt()
             val top = (layerBounds.top - iconSizePx - verticalPadding.pixels).roundToInt()
 
             targets.forEach { target ->
-                if (selectedValues.none { it == target.x }) return@forEach
                 // --- PERSONAL FORK HOOKUP ---
+                if (target.x !in cachedSelectedX) return@forEach
                 val bitmap = bitmapCache.getOrPut(target.x) { iconProvider(target.x) } ?: return@forEach
                 // --- END PERSONAL FORK HOOKUP ---
                 canvas.drawImageRect(

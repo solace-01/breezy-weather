@@ -305,6 +305,9 @@ class GoogleWeatherNextService @Inject constructor(
         }
     }
 
+    fun isUsingAifsFallback(): Boolean =
+        sharedConfig.getApiKeyOrDefault().isBlank() && sharedConfig.isAiFallbackEnabled()
+
     override val isConfigured: Boolean
         get() = sharedConfig.getApiKeyOrDefault().isNotBlank() || sharedConfig.isAiFallbackEnabled()
 

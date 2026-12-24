@@ -33,6 +33,7 @@ import org.breezyweather.personal.fallback.FallbackMetric
 import org.breezyweather.personal.fallback.WeatherFallbackStore
 import org.breezyweather.sources.SourceManager
 import org.breezyweather.sources.personal.googleweather.GoogleMetNetService
+import org.breezyweather.sources.personal.googleweather.GoogleWeatherNextService
 import org.breezyweather.sources.personal.googleweather.GoogleWeatherSharedConfig
 import org.breezyweather.sources.personal.panahon.PanahonAtmoService
 
@@ -94,6 +95,26 @@ object ModelIndicatorResolver {
 
     const val FALLBACK_PROVIDER_NAME = "Open-Meteo"
     const val KEYLESS_METNET_NOWCAST_LABEL = "Open-Meteo 15m (Add free Google Demo Key for MetNet)"
+    const val PRECIP_PROB_FALLBACK_TAG = "Open-Meteo (Fallback)"
+
+    fun resolvePrecipitationSectionTag(
+        isProbabilitySection: Boolean,
+        primarySourceName: String,
+        fallbackMetrics: Set<FallbackMetric>,
+        primaryLacksRainProbNatively: Boolean = false,
+        fallbackEnabled: Boolean = true,
+        fallbackTag: String = PRECIP_PROB_FALLBACK_TAG,
+    ): String {
+        val usedRainProbFallback = isProbabilitySection && (
+            FallbackMetric.PRECIPITATION_PROBABILITY in fallbackMetrics ||
+                (primaryLacksRainProbNatively && fallbackEnabled)
+            )
+        return if (usedRainProbFallback) {
+            fallbackTag
+        } else {
+            shortenSectionSourceTag(primarySourceName)
+        }
+    }
 
     fun resolve(
         screen: DetailScreen,
@@ -194,14 +215,26 @@ fun ModelIndicatorChip(
     val fallbackStore = remember(entryPoint) { entryPoint.weatherFallbackStore() }
     val googleSharedConfig = remember(entryPoint) { entryPoint.googleWeatherSharedConfig() }
 
-    val fallbackMetrics = fallbackStore.getFallbackMetrics(
+    val storedFallbackMetrics = fallbackStore.getFallbackMetrics(
         locationId = location.formattedId,
         forecastSourceId = location.forecastSource
     )
+    val panahonSource = sourceManager.getSource("panahon_atmo") as? PanahonAtmoService
+    val isDirectPanahonAtmo = location.forecastSource == "panahon_atmo" &&
+        panahonSource?.isDirectAtmoFeed() == true
+    val fallbackMetrics = if (
+        screen == DetailScreen.TAG_PRECIPITATION &&
+        isDirectPanahonAtmo &&
+        fallbackStore.isEnabled &&
+        FallbackMetric.PRECIPITATION_PROBABILITY !in storedFallbackMetrics
+    ) {
+        storedFallbackMetrics + FallbackMetric.PRECIPITATION_PROBABILITY
+    } else {
+        storedFallbackMetrics
+    }
     val metNetKeylessFallback = googleSharedConfig.getApiKeyOrDefault().isBlank()
     val keylessMetNetLabel = stringResource(R.string.personal_metnet_keyless_nowcast_label)
-    val panahonActiveName = (sourceManager.getSource("panahon_atmo") as? PanahonAtmoService)
-        ?.getActiveModelDisplayName()
+    val panahonActiveName = panahonSource?.getActiveModelDisplayName()
 
     val spec = remember(
         screen,
@@ -227,6 +260,11 @@ fun ModelIndicatorChip(
             resolveSourceName = { sourceId ->
                 when (val src = sourceManager.getSource(sourceId)) {
                     is PanahonAtmoService -> src.getActiveModelDisplayName()
+                    is GoogleWeatherNextService -> if (src.isUsingAifsFallback()) {
+                        "Google WeatherNext (AIFS fallback)"
+                    } else {
+                        src.name
+                    }
                     else -> src?.name
                 }
             }
@@ -306,7 +344,7 @@ fun ModelIndicatorChip(
 
 /**
  * Subtle section header with an inline source tag (e.g. `Hourly rain [PAGASA PANaHON]` or
- * `Precipitation probability [Open-Meteo Fallback]`) so data provenance is immediately clear.
+ * `Precipitation probability [Open-Meteo (Fallback)]`) so data provenance is immediately clear.
  */
 @Composable
 fun PrecipitationSectionSourceHeader(
@@ -325,28 +363,41 @@ fun PrecipitationSectionSourceHeader(
     val sourceManager = remember(entryPoint) { entryPoint.sourceManager() }
     val fallbackStore = remember(entryPoint) { entryPoint.weatherFallbackStore() }
     val fallbackTag = stringResource(R.string.personal_source_tag_fallback_open_meteo)
+    val fallbackMetrics = fallbackStore.getFallbackMetrics(
+        locationId = location.formattedId,
+        forecastSourceId = location.forecastSource
+    )
+    val fallbackEnabled = fallbackStore.isEnabled
 
     val sourceTag = remember(
         location.formattedId,
         location.forecastSource,
         isProbabilitySection,
+        fallbackMetrics,
+        fallbackEnabled,
         sourceManager,
-        fallbackStore,
         fallbackTag
     ) {
-        val fallbackMetrics = fallbackStore.getFallbackMetrics(
-            locationId = location.formattedId,
-            forecastSourceId = location.forecastSource
+        val activeSource = sourceManager.getSource(location.forecastSource)
+        val rawName = when (activeSource) {
+            is PanahonAtmoService -> activeSource.getActiveModelDisplayName()
+            is GoogleWeatherNextService -> if (activeSource.isUsingAifsFallback()) {
+                "Google WeatherNext (AIFS fallback)"
+            } else {
+                activeSource.name
+            }
+            else -> activeSource?.name
+        }?.takeIf { it.isNotBlank() } ?: location.forecastSource
+
+        val primaryLacksRainProbNatively = (activeSource as? PanahonAtmoService)?.isDirectAtmoFeed() == true
+        ModelIndicatorResolver.resolvePrecipitationSectionTag(
+            isProbabilitySection = isProbabilitySection,
+            primarySourceName = rawName,
+            fallbackMetrics = fallbackMetrics,
+            primaryLacksRainProbNatively = primaryLacksRainProbNatively,
+            fallbackEnabled = fallbackEnabled,
+            fallbackTag = fallbackTag
         )
-        if (isProbabilitySection && FallbackMetric.PRECIPITATION_PROBABILITY in fallbackMetrics) {
-            fallbackTag
-        } else {
-            val rawName = when (val src = sourceManager.getSource(location.forecastSource)) {
-                is PanahonAtmoService -> src.getActiveModelDisplayName()
-                else -> src?.name
-            }?.takeIf { it.isNotBlank() } ?: location.forecastSource
-            shortenSectionSourceTag(rawName)
-        }
     }
 
     Row(
@@ -380,6 +431,7 @@ fun PrecipitationSectionSourceHeader(
 private fun shortenSectionSourceTag(fullName: String): String {
     return when {
         fullName.contains("PAGASA PANaHON", ignoreCase = true) -> "PAGASA PANaHON"
+        fullName.contains("AIFS fallback", ignoreCase = true) -> "WeatherNext (AIFS)"
         fullName.contains("WeatherNext", ignoreCase = true) -> "Google WeatherNext"
         fullName.contains("ECMWF AIFS", ignoreCase = true) -> "ECMWF AIFS"
         fullName.contains("Open-Meteo Ensemble", ignoreCase = true) -> "Open-Meteo ENS"

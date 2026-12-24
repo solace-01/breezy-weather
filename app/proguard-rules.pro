@@ -95,4 +95,5 @@
 }
 -keep @kotlinx.serialization.Serializable class org.breezyweather.personal.** { *; }
 -keep @kotlinx.serialization.Serializable class org.breezyweather.sources.personal.** { *; }
+-keep class org.breezyweather.sources.personal.aqi.** { *; }
 # --- END PERSONAL FORK HOOKUP ---

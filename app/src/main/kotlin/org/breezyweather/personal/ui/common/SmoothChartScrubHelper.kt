@@ -5,6 +5,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import com.patrykandpatrick.vico.compose.cartesian.data.CartesianValueFormatter
@@ -15,29 +16,43 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.breezyweather.common.extensions.toDate
 import java.util.Date
+import java.util.TimeZone
 import kotlin.math.abs
+import kotlin.math.roundToLong
 
 /**
- * Lightweight, stable scrub holder that stores only the snapped integer hour index.
- * Parent composables that invoke `CartesianChartHost` or `LazyColumn` should NEVER read
- * [activeIndex]; only tiny leaf readout composables should read it so dragging causes
- * 0 recompositions in charts and sibling cards.
+ * Lightweight, stable scrub holder that stores only the snapped integer hour index and/or exact
+ * snapped epoch-hour key. Parent composables that invoke `CartesianChartHost` or `LazyColumn`
+ * should NEVER read [activeIndex] or [activeEpochHour]; only tiny leaf readout composables should
+ * read them so dragging causes 0 recompositions in charts and sibling cards.
  */
 @Stable
 class ChartScrubHolder {
     private val _activeIndex = mutableIntStateOf(NO_SELECTION)
     private val _activeIndexFlow = MutableStateFlow<Int?>(null)
+    private val _activeEpochHour = mutableLongStateOf(NO_EPOCH_HOUR)
 
     val activeIndex: Int
         get() = _activeIndex.intValue
 
     val activeIndexFlow: StateFlow<Int?> = _activeIndexFlow.asStateFlow()
 
+    val activeEpochHour: Long
+        get() = _activeEpochHour.longValue
+
+    val hasEpochHourSelection: Boolean
+        get() = _activeEpochHour.longValue != NO_EPOCH_HOUR
+
     fun updateIndex(index: Int) {
         val normalized = if (index < 0) NO_SELECTION else index
         if (_activeIndex.intValue == normalized) return
         _activeIndex.intValue = normalized
         _activeIndexFlow.value = if (normalized == NO_SELECTION) null else normalized
+    }
+
+    fun updateEpochHour(epochHour: Long) {
+        if (_activeEpochHour.longValue == epochHour) return
+        _activeEpochHour.longValue = epochHour
     }
 
     /**
@@ -66,13 +81,97 @@ class ChartScrubHolder {
         return resolvedIdx
     }
 
+    /**
+     * Resolves [rawEpochMs] strictly by snapped location-timezone `epochHour` against
+     * [sortedEpochHours] (O(1) exact lookup when present, otherwise O(log N) binary search),
+     * updates [activeEpochHour], and returns the exact snapped `epochHour` (or [NO_EPOCH_HOUR]).
+     */
+    fun syncFromEpochMs(
+        rawEpochMs: Long?,
+        sortedEpochHours: List<Long>,
+        availableEpochHours: Set<Long>? = null,
+        timeZone: TimeZone = UTC_TIME_ZONE,
+        toleranceHours: Long = Long.MAX_VALUE,
+    ): Long {
+        if (rawEpochMs == null || sortedEpochHours.isEmpty()) {
+            clear()
+            return NO_EPOCH_HOUR
+        }
+        val targetEpochHour = epochMsToSnappedEpochHour(rawEpochMs, timeZone)
+        val resolved = if (availableEpochHours != null && targetEpochHour in availableEpochHours) {
+            targetEpochHour
+        } else {
+            snapEpochHour(
+                sortedEpochHours = sortedEpochHours,
+                targetEpochHour = targetEpochHour,
+                toleranceHours = toleranceHours
+            )
+        }
+        updateEpochHour(resolved)
+        return resolved
+    }
+
     fun clear() {
         updateIndex(NO_SELECTION)
+        updateEpochHour(NO_EPOCH_HOUR)
     }
 
     companion object {
         const val NO_SELECTION = -1
+        const val NO_EPOCH_HOUR = Long.MIN_VALUE
+        private val UTC_TIME_ZONE: TimeZone = TimeZone.getTimeZone("UTC")
     }
+}
+
+private const val SCRUB_HOUR_MS = 3_600_000L
+private const val SCRUB_HALF_HOUR_MS = 1_800_000L
+
+/**
+ * Snaps an epoch millisecond timestamp to the nearest whole hour boundary in [timeZone] and
+ * returns a globally unique, monotonic `epochHour` key (safe across positive/negative UTC offsets,
+ * half-hour timezones, and DST transitions).
+ */
+fun epochMsToSnappedEpochHour(
+    timestampEpochMs: Long,
+    timeZone: TimeZone = TimeZone.getTimeZone("UTC"),
+): Long {
+    val offsetMs = timeZone.getOffset(timestampEpochMs).toLong()
+    val localMs = timestampEpochMs + offsetMs
+    val snappedLocalMs = Math.floorDiv(localMs + SCRUB_HALF_HOUR_MS, SCRUB_HOUR_MS) * SCRUB_HOUR_MS
+    val snappedEpochMs = snappedLocalMs - offsetMs
+    return Math.floorDiv(snappedEpochMs, SCRUB_HOUR_MS)
+}
+
+/**
+ * Pure-JVM binary search helper that snaps [targetEpochHour] to the nearest available `epochHour`
+ * in a sorted [sortedEpochHours] list within [toleranceHours], or returns [ChartScrubHolder.NO_EPOCH_HOUR].
+ */
+fun snapEpochHour(
+    sortedEpochHours: List<Long>,
+    targetEpochHour: Long,
+    toleranceHours: Long = Long.MAX_VALUE,
+): Long {
+    if (sortedEpochHours.isEmpty()) return ChartScrubHolder.NO_EPOCH_HOUR
+    var low = 0
+    var high = sortedEpochHours.lastIndex
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        val midVal = sortedEpochHours[mid]
+        when {
+            midVal < targetEpochHour -> low = mid + 1
+            midVal > targetEpochHour -> high = mid - 1
+            else -> return midVal
+        }
+    }
+    val rightIdx = low.coerceAtMost(sortedEpochHours.lastIndex)
+    val leftIdx = (low - 1).coerceAtLeast(0)
+    val leftVal = sortedEpochHours[leftIdx]
+    val rightVal = sortedEpochHours[rightIdx]
+    val leftDiff = abs(leftVal - targetEpochHour)
+    val rightDiff = abs(rightVal - targetEpochHour)
+    val bestVal = if (leftDiff <= rightDiff) leftVal else rightVal
+    val bestDiff = minOf(leftDiff, rightDiff)
+    return if (bestDiff <= toleranceHours) bestVal else ChartScrubHolder.NO_EPOCH_HOUR
 }
 
 /**
@@ -120,6 +219,51 @@ fun ScrubbedHeaderSlot(
     content: @Composable (activeIndex: Int) -> Unit,
 ) {
     content(scrubHolder.activeIndex)
+}
+
+/**
+ * Creates a stable [CartesianMarkerVisibilityListener] that maps pointer x-coordinates strictly
+ * by exact snapped location-timezone `epochHour` and updates [scrubHolder] without capturing
+ * stale day series across recompositions or pager swipes.
+ */
+@Composable
+fun rememberEpochHourMarkerListener(
+    sortedEpochHours: List<Long>,
+    availableEpochHours: Set<Long>,
+    timeZone: TimeZone,
+    scrubHolder: ChartScrubHolder,
+    toleranceHours: Long = Long.MAX_VALUE,
+): CartesianMarkerVisibilityListener {
+    val currentEpochHours by rememberUpdatedState(sortedEpochHours)
+    val currentAvailableSet by rememberUpdatedState(availableEpochHours)
+    val currentTimeZone by rememberUpdatedState(timeZone)
+
+    return remember(scrubHolder, toleranceHours) {
+        object : CartesianMarkerVisibilityListener {
+            override fun onShown(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
+                val rawX = targets.firstOrNull()?.x?.takeIf { it.isFinite() }?.roundToLong()
+                if (rawX == null) {
+                    scrubHolder.clear()
+                    return
+                }
+                scrubHolder.syncFromEpochMs(
+                    rawEpochMs = rawX,
+                    sortedEpochHours = currentEpochHours,
+                    availableEpochHours = currentAvailableSet,
+                    timeZone = currentTimeZone,
+                    toleranceHours = toleranceHours
+                )
+            }
+
+            override fun onUpdated(marker: CartesianMarker, targets: List<CartesianMarker.Target>) {
+                onShown(marker, targets)
+            }
+
+            override fun onHidden(marker: CartesianMarker) {
+                scrubHolder.clear()
+            }
+        }
+    }
 }
 
 /**

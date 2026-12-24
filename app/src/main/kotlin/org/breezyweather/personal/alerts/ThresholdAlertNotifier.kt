@@ -271,7 +271,11 @@ object ThresholdAlertNotifier {
                     (it.precipitation?.total?.inMillimeters ?: 0.0) >= 0.5
             }
         val headline = if (nextRainHour != null) {
-            val t = nextRainHour.date.getFormattedTime(location, context, context.is12Hour)
+            val t = ThresholdAlertEvaluator.formatNaturalHour(
+                epochMs = nextRainHour.date.time,
+                timeZone = location.timeZone,
+                twelveHour = context.is12Hour
+            )
             "$todayCond · Rain around $t"
         } else {
             "$todayCond today in $place"
@@ -343,19 +347,142 @@ object ThresholdAlertNotifier {
         return true
     }
 
+    /**
+     * Renders a crisp, vivid full-color Google Weather–style ARGB_8888 bitmap for
+     * `setLargeIcon(...)` so the right-side notification icon always pops cleanly on both light
+     * and dark Xiaomi/HyperOS notification cards regardless of active icon pack.
+     */
     private fun renderWeatherLargeIcon(
         weatherCode: WeatherCode,
         daytime: Boolean,
     ): Bitmap? {
         return runCatching {
-            val provider = ResourcesProviderFactory.newInstance
-            ResourceHelper.getWidgetNotificationIcon(
-                provider = provider,
-                code = weatherCode,
-                dayTime = daytime,
-                minimal = false,
-                darkText = false
-            ).toBitmap(128, 128)
+            val size = 144
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+
+            // Soft circular tint backdrop for strong contrast on both light and dark HyperOS shades
+            val badgeColors = when (weatherCode) {
+                WeatherCode.CLEAR -> if (daytime) {
+                    intArrayOf(0xFFFFF8E1.toInt(), 0xFFFFE082.toInt())
+                } else {
+                    intArrayOf(0xFF283593.toInt(), 0xFF1A237E.toInt())
+                }
+                WeatherCode.THUNDERSTORM, WeatherCode.THUNDER ->
+                    intArrayOf(0xFF37474F.toInt(), 0xFF263238.toInt())
+                WeatherCode.RAIN, WeatherCode.SLEET, WeatherCode.HAIL ->
+                    intArrayOf(0xFFE3F2FD.toInt(), 0xFFBBDEFB.toInt())
+                WeatherCode.HAZE, WeatherCode.FOG ->
+                    intArrayOf(0xFFE0F2F1.toInt(), 0xFFB2DFDB.toInt())
+                else ->
+                    intArrayOf(0xFFE1F5FE.toInt(), 0xFFB3E5FC.toInt())
+            }
+            paint.shader = android.graphics.LinearGradient(
+                0f, 0f, size.toFloat(), size.toFloat(),
+                badgeColors[0], badgeColors[1],
+                android.graphics.Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(size / 2f, size / 2f, size * 0.47f, paint)
+            paint.shader = null
+
+            fun drawSun(cx: Float, cy: Float, radius: Float) {
+                paint.shader = android.graphics.RadialGradient(
+                    cx - radius * 0.2f, cy - radius * 0.2f, radius * 1.25f,
+                    intArrayOf(0xFFFFEE58.toInt(), 0xFFFFB300.toInt(), 0xFFFB8C00.toInt()),
+                    floatArrayOf(0f, 0.65f, 1f),
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+                canvas.drawCircle(cx, cy, radius, paint)
+                paint.shader = null
+            }
+
+            fun drawCloud(cx: Float, cy: Float, scale: Float, darkStorm: Boolean = false) {
+                val topColor = if (darkStorm) 0xFF78909C.toInt() else 0xFFFFFFFF.toInt()
+                val bottomColor = if (darkStorm) 0xFF455A64.toInt() else 0xFFCFD8DC.toInt()
+                paint.shader = android.graphics.LinearGradient(
+                    cx, cy - 28f * scale, cx, cy + 20f * scale,
+                    topColor, bottomColor,
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+                canvas.drawCircle(cx - 22f * scale, cy + 4f * scale, 18f * scale, paint)
+                canvas.drawCircle(cx - 4f * scale, cy - 8f * scale, 24f * scale, paint)
+                canvas.drawCircle(cx + 20f * scale, cy + 2f * scale, 17f * scale, paint)
+                canvas.drawRoundRect(
+                    cx - 38f * scale, cy + 2f * scale,
+                    cx + 36f * scale, cy + 22f * scale,
+                    12f * scale, 12f * scale,
+                    paint
+                )
+                paint.shader = null
+            }
+
+            fun drawRaindrop(cx: Float, topY: Float, radius: Float) {
+                val path = android.graphics.Path().apply {
+                    moveTo(cx, topY)
+                    quadTo(cx + radius * 1.4f, topY + radius * 1.6f, cx, topY + radius * 2.5f)
+                    quadTo(cx - radius * 1.4f, topY + radius * 1.6f, cx, topY)
+                    close()
+                }
+                paint.shader = android.graphics.LinearGradient(
+                    cx, topY, cx, topY + radius * 2.5f,
+                    0xFF42A5F5.toInt(), 0xFF1565C0.toInt(),
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+                canvas.drawPath(path, paint)
+                paint.shader = null
+            }
+
+            when (weatherCode) {
+                WeatherCode.CLEAR -> {
+                    if (daytime) {
+                        paint.color = 0x55FFD54F
+                        canvas.drawCircle(size / 2f, size / 2f, 44f, paint)
+                        drawSun(size / 2f, size / 2f, 34f)
+                    } else {
+                        paint.color = 0xFFFFE082.toInt()
+                        canvas.drawCircle(size * 0.48f, size * 0.50f, 30f, paint)
+                        paint.color = badgeColors[0]
+                        canvas.drawCircle(size * 0.60f, size * 0.42f, 24f, paint)
+                    }
+                }
+                WeatherCode.RAIN, WeatherCode.SLEET, WeatherCode.HAIL -> {
+                    drawCloud(size * 0.50f, size * 0.42f, scale = 1.02f, darkStorm = false)
+                    drawRaindrop(size * 0.34f, size * 0.66f, 8.5f)
+                    drawRaindrop(size * 0.50f, size * 0.70f, 9.0f)
+                    drawRaindrop(size * 0.66f, size * 0.66f, 8.5f)
+                }
+                WeatherCode.THUNDERSTORM, WeatherCode.THUNDER -> {
+                    drawCloud(size * 0.50f, size * 0.40f, scale = 1.02f, darkStorm = true)
+                    val bolt = android.graphics.Path().apply {
+                        moveTo(size * 0.54f, size * 0.54f)
+                        lineTo(size * 0.41f, size * 0.72f)
+                        lineTo(size * 0.51f, size * 0.72f)
+                        lineTo(size * 0.44f, size * 0.89f)
+                        lineTo(size * 0.63f, size * 0.67f)
+                        lineTo(size * 0.53f, size * 0.67f)
+                        close()
+                    }
+                    paint.color = 0xFFFFD600.toInt()
+                    canvas.drawPath(bolt, paint)
+                    drawRaindrop(size * 0.30f, size * 0.67f, 7.0f)
+                    drawRaindrop(size * 0.71f, size * 0.67f, 7.0f)
+                }
+                WeatherCode.HAZE, WeatherCode.FOG -> {
+                    drawCloud(size * 0.50f, size * 0.40f, scale = 0.96f, darkStorm = false)
+                    paint.strokeCap = android.graphics.Paint.Cap.ROUND
+                    paint.strokeWidth = 8f
+                    paint.color = 0xFF26A69A.toInt()
+                    canvas.drawLine(size * 0.24f, size * 0.68f, size * 0.76f, size * 0.68f, paint)
+                    paint.color = 0xFFFFB74D.toInt()
+                    canvas.drawLine(size * 0.30f, size * 0.79f, size * 0.70f, size * 0.79f, paint)
+                }
+                else -> {
+                    drawSun(size * 0.63f, size * 0.38f, 24f)
+                    drawCloud(size * 0.46f, size * 0.55f, scale = 0.96f, darkStorm = false)
+                }
+            }
+            bmp
         }.getOrNull()
     }
 

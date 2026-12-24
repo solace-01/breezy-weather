@@ -63,7 +63,20 @@ class ModelCompareRepository internal constructor(
                 if (!supportsForecast && !supportsAqi && !supportsMetNetShortRange) return@runCatching
 
                 val configured = (source !is ConfigurableSource) || source.isConfigured
-                val displayName = (source as? PanahonAtmoService)?.getActiveModelDisplayName() ?: source.name
+                val displayName = when (source) {
+                    is PanahonAtmoService -> source.getActiveModelDisplayName()
+                    is GoogleWeatherNextService -> if (source.isUsingAifsFallback()) {
+                        WEATHERNEXT_AIFS_FALLBACK_LABEL
+                    } else {
+                        source.name
+                    }
+                    is GoogleMetNetService -> if (source.isUsingKeylessFallback()) {
+                        METNET_OPEN_METEO_FALLBACK_LABEL
+                    } else {
+                        source.name
+                    }
+                    else -> source.name
+                }
                 options += CompareModelOption(
                     compareId = source.id,
                     sourceId = source.id,
@@ -294,6 +307,8 @@ class ModelCompareRepository internal constructor(
         const val CACHE_TTL_MS: Long = 15L * 60L * 1000L
         private const val FETCH_TIMEOUT_MS: Long = 25_000L
         const val ECMWF_VIRTUAL_COMPARE_ID: String = "openmeteo_ecmwf_ifs"
+        const val WEATHERNEXT_AIFS_FALLBACK_LABEL: String = "Google WeatherNext (AIFS fallback)"
+        const val METNET_OPEN_METEO_FALLBACK_LABEL: String = "MetNet (Open-Meteo 15m)"
 
         private val PRIORITY_MODEL_ORDER = listOf(
             "panahon_atmo",
@@ -303,6 +318,7 @@ class ModelCompareRepository internal constructor(
             "openmeteo_ensemble_personal",
             "openmeteo",
             ECMWF_VIRTUAL_COMPARE_ID,
+            "fmi_silam_global_aqi",
             "nasa_geos_cf_aqi",
             "metno",
             "pagasa"

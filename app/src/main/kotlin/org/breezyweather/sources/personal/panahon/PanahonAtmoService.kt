@@ -495,6 +495,8 @@ class PanahonAtmoService @Inject constructor(
         return if (trimmed.endsWith("/")) trimmed else "$trimmed/"
     }
 
+    fun isDirectAtmoFeed(): Boolean = normalizeBaseUrl(getProxyUrlOrDefault()) == null
+
     override val isConfigured: Boolean
         get() = true
 

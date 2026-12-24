@@ -204,7 +204,7 @@ class EnsembleSpreadExtractorTest {
 
     @Test
     fun `resolveMarkerDisplayValue uses active model rainfall in overlay mode instead of ensemble mean`() {
-        val t0 = 1_797_000_000_000L
+        val t0 = 1_797_001_200_000L // 2026-12-11T15:00:00Z (exact UTC hour)
         val t1 = t0 + 3_600_000L
         val series = SpreadDaySeries(
             modelId = "ecmwf_ifs025",
@@ -326,59 +326,164 @@ class EnsembleSpreadExtractorTest {
             maxY = 25.0
         )
 
-        val overlaySlots = EnsembleSpreadExtractor.buildUnifiedScrubSlots(overlaySeries, isOverlayMode = true)
-        overlaySlots shouldHaveSize 24
-        val overlayTimestamps = overlaySlots.map { it.timestampEpochMs }
-        val overlayIndexByTs = overlayTimestamps.withIndex().associate { it.value to it.index }
+        val overlaySlots = EnsembleSpreadExtractor.buildUnifiedScrubSlots(overlaySeries, isOverlayMode = true, timeZone = tz)
+        // Sorted union of 00:00..23:00 (primary) and 00:00,06:00,12:00,18:00,24:00 (ensemble) = 25 slots
+        overlaySlots shouldHaveSize 25
+        val slotsByEpochHour = EnsembleSpreadExtractor.buildScrubSlotMapByEpochHour(overlaySlots)
+        val sortedEpochHours = overlaySlots.map { it.epochHour }
         val scrubHolder = ChartScrubHolder()
 
-        for (expectedIdx in overlaySlots.indices) {
-            val rawX = overlayTimestamps[expectedIdx]
+        for (slot in overlaySlots) {
+            val rawX = slot.timestampEpochMs
             // Simulate scrubbing both on exact hour X and slightly offset (+12 min) X
             for (probeX in listOf(rawX, rawX + 12L * 60_000L)) {
-                val snappedIdx = scrubHolder.syncFromRawX(
-                    rawX = probeX,
-                    timestamps = overlayTimestamps,
-                    indexByTimestamp = overlayIndexByTs
+                val snappedEpochHour = scrubHolder.syncFromEpochMs(
+                    rawEpochMs = probeX,
+                    sortedEpochHours = sortedEpochHours,
+                    availableEpochHours = slotsByEpochHour.keys,
+                    timeZone = tz
                 )
-                snappedIdx shouldBe expectedIdx
-                scrubHolder.activeIndex shouldBe expectedIdx
+                snappedEpochHour shouldBe slot.epochHour
+                scrubHolder.activeEpochHour shouldBe slot.epochHour
 
-                val cardSlot = overlaySlots[scrubHolder.activeIndex]
-                val pillSlot = overlaySlots[snappedIdx]
+                val cardSlot = slotsByEpochHour[scrubHolder.activeEpochHour].shouldNotBeNull()
+                val pillSlot = slotsByEpochHour[snappedEpochHour].shouldNotBeNull()
 
                 val cardTime = formatTime(cardSlot.timestampEpochMs)
                 val cardValue = formatValue(cardSlot.headlineValue)
                 val pillLabel = EnsembleSpreadExtractor.formatUnifiedPillLabel(pillSlot, formatTime, formatValue)
 
                 cardTime shouldBe formatTime(rawX)
-                cardValue shouldBe formatValue(primaryPoints[expectedIdx].value)
+                cardSlot.epochHour shouldBe pillSlot.epochHour
                 pillLabel shouldBe "$cardTime · $cardValue"
             }
         }
 
         // Mode A Native Ensemble (no primary overlay)
-        val nativeSlots = EnsembleSpreadExtractor.buildUnifiedScrubSlots(overlaySeries, isOverlayMode = false)
+        val nativeSlots = EnsembleSpreadExtractor.buildUnifiedScrubSlots(overlaySeries, isOverlayMode = false, timeZone = tz)
         nativeSlots shouldHaveSize 5
-        val nativeTimestamps = nativeSlots.map { it.timestampEpochMs }
-        val nativeIndexByTs = nativeTimestamps.withIndex().associate { it.value to it.index }
+        val nativeByEpochHour = EnsembleSpreadExtractor.buildScrubSlotMapByEpochHour(nativeSlots)
+        val nativeEpochHours = nativeSlots.map { it.epochHour }
         val nativeHolder = ChartScrubHolder()
 
-        for (expectedIdx in nativeSlots.indices) {
-            val rawX = nativeTimestamps[expectedIdx]
-            val snappedIdx = nativeHolder.syncFromRawX(
-                rawX = rawX,
-                timestamps = nativeTimestamps,
-                indexByTimestamp = nativeIndexByTs
+        for (slot in nativeSlots) {
+            val rawX = slot.timestampEpochMs
+            val snappedEpochHour = nativeHolder.syncFromEpochMs(
+                rawEpochMs = rawX,
+                sortedEpochHours = nativeEpochHours,
+                availableEpochHours = nativeByEpochHour.keys,
+                timeZone = tz
             )
-            snappedIdx shouldBe expectedIdx
-            val cardSlot = nativeSlots[nativeHolder.activeIndex]
+            snappedEpochHour shouldBe slot.epochHour
+            val cardSlot = nativeByEpochHour[nativeHolder.activeEpochHour].shouldNotBeNull()
             val pillLabel = EnsembleSpreadExtractor.formatUnifiedPillLabel(
-                slot = nativeSlots[snappedIdx],
+                slot = nativeByEpochHour[snappedEpochHour].shouldNotBeNull(),
                 formatTime = formatTime,
                 formatValue = formatValue
             )
             pillLabel shouldBe "${formatTime(cardSlot.timestampEpochMs)} · ${formatValue(cardSlot.headlineValue)}"
+        }
+    }
+
+    @Test
+    fun `epochHour scrub alignment has zero-hour drift on future days with mismatched-length 18h vs 24h series`() {
+        val tz = TimeZone.getTimeZone("Asia/Manila")
+        val dec26StartMs = epochMs(tz, 2026, Calendar.DECEMBER, 26, 0, 0)
+        val dec26EndMs = epochMs(tz, 2026, Calendar.DECEMBER, 27, 0, 0)
+        val hourMs = 3_600_000L
+        val fmt = SimpleDateFormat("HH:mm", Locale.US).apply { timeZone = tz }
+        val formatTime: (Long) -> String = { ts -> fmt.format(Date(ts)) }
+        val formatPct: (Double) -> String = { v -> "${v.toInt()}%" }
+
+        // Ensemble covers full 24h+1 (00:00..24:00) on Dec 26 (25 points, e.g. 24-hour day).
+        val ensembleHourly = (0..24).map { h ->
+            val meanRh = 50.0 + h
+            EnsembleHourlyPoint(
+                timestampEpochMs = dec26StartMs + h * hourMs,
+                relativeHumidityStatsPct = PercentileStats(
+                    mean = meanRh,
+                    p10 = meanRh - 8.0,
+                    p25 = meanRh - 4.0,
+                    p50 = meanRh,
+                    p75 = meanRh + 4.0,
+                    p90 = meanRh + 8.0,
+                    memberCount = 51
+                )
+            )
+        }
+        val entry = EnsembleForecastCacheEntry(
+            locationKey = "overlay_ecmwf_ifs025_14.11_121.14",
+            modelId = "ecmwf_ifs025",
+            fetchedAtEpochMs = dec26StartMs,
+            memberCount = 51,
+            hourly = ensembleHourly
+        )
+
+        // Primary model starts 6 hours late (18-hour series: 06:00..23:00), plus an off-day point at Dec 25 23:00.
+        // With raw list indexing `entries[i]`, index 9 would be 15:00 on primary vs 09:00 on ensemble (massive drift!).
+        val primaryPoints = buildList {
+            add(PrimaryChartPoint(dec26StartMs - hourMs, 99.0)) // Off-day Dec 25 23:00 — must be excluded
+            for (h in 6..23) {
+                // Distinct per-hour humidity (e.g. 15:00 -> 68%, 17:00 -> 75%)
+                val rh = when (h) {
+                    15 -> 68.0
+                    17 -> 75.0
+                    else -> 55.0 + h
+                }
+                add(PrimaryChartPoint(dec26StartMs + h * hourMs, rh))
+            }
+        }
+
+        val series = EnsembleSpreadExtractor.extractForDay(
+            entry = entry,
+            metric = SpreadMetric.HUMIDITY,
+            dayStartMs = dec26StartMs,
+            dayEndMs = dec26EndMs,
+            yStep = 20.0,
+            primaryPoints = primaryPoints,
+            timeZone = tz
+        ).shouldNotBeNull()
+
+        series.primaryPoints shouldHaveSize 18 // Exactly 06:00..23:00
+        series.points shouldHaveSize 25 // Exactly 00:00..24:00
+
+        val slots = EnsembleSpreadExtractor.buildUnifiedScrubSlots(series, isOverlayMode = true, timeZone = tz)
+        slots shouldHaveSize 25
+        val slotsByEpochHour = EnsembleSpreadExtractor.buildScrubSlotMapByEpochHour(slots)
+        val sortedEpochHours = slots.map { it.epochHour }
+        val scrubHolder = ChartScrubHolder()
+
+        // Verify EVERY single hour from 00:00 through 24:00 has 0-hour drift between card & pill!
+        for (h in 0..24) {
+            val targetMs = dec26StartMs + h * hourMs
+            val expectedEpochHour = EnsembleSpreadExtractor.toEpochHour(targetMs, tz)
+            val snappedEpochHour = scrubHolder.syncFromEpochMs(
+                rawEpochMs = targetMs,
+                sortedEpochHours = sortedEpochHours,
+                availableEpochHours = slotsByEpochHour.keys,
+                timeZone = tz
+            )
+            snappedEpochHour shouldBe expectedEpochHour
+            scrubHolder.activeEpochHour shouldBe expectedEpochHour
+
+            val cardSlot = slotsByEpochHour[scrubHolder.activeEpochHour].shouldNotBeNull()
+            val pillSlot = slotsByEpochHour[snappedEpochHour].shouldNotBeNull()
+
+            formatTime(cardSlot.timestampEpochMs) shouldBe formatTime(targetMs)
+            formatTime(pillSlot.timestampEpochMs) shouldBe formatTime(targetMs)
+            cardSlot.headlineValue shouldBe pillSlot.headlineValue
+            EnsembleSpreadExtractor.formatUnifiedPillLabel(pillSlot, formatTime, formatPct) shouldBe
+                "${formatTime(cardSlot.timestampEpochMs)} · ${formatPct(cardSlot.headlineValue)}"
+
+            if (h in 6..23) {
+                cardSlot.primaryValue.shouldNotBeNull()
+                if (h == 15) cardSlot.headlineValue shouldBe (68.0 plusOrMinus 1e-6)
+                if (h == 17) cardSlot.headlineValue shouldBe (75.0 plusOrMinus 1e-6)
+            } else {
+                // Hours outside 18h primary coverage (00:00..05:00 and 24:00) cleanly report ensemble mean
+                cardSlot.primaryValue.shouldBeNull()
+                cardSlot.headlineValue shouldBe (50.0 + h plusOrMinus 1e-6)
+            }
         }
     }
 

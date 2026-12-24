@@ -869,7 +869,8 @@ object ThresholdAlertEvaluator {
         return when {
             trimmed.contains("Atmo AI", ignoreCase = true) -> "Atmo AI"
             trimmed.contains("PAGASA ECMWF", ignoreCase = true) -> "PAGASA ECMWF"
-            trimmed.contains("MetNet", ignoreCase = true) && trimmed.contains("Open-Meteo", ignoreCase = true) ->
+            trimmed.contains("Open-Meteo 15m", ignoreCase = true) ||
+                (trimmed.contains("MetNet", ignoreCase = true) && trimmed.contains("Open-Meteo", ignoreCase = true)) ->
                 "Open-Meteo 15m"
             trimmed.contains("MetNet", ignoreCase = true) -> "MetNet"
             trimmed.contains("WeatherNext", ignoreCase = true) -> "WeatherNext"
@@ -879,6 +880,7 @@ object ThresholdAlertEvaluator {
             trimmed.contains("Open-Meteo (Fallback)", ignoreCase = true) -> "Open-Meteo Fallback"
             trimmed.contains("Open-Meteo", ignoreCase = true) -> "Open-Meteo"
             trimmed.contains("NASA GEOS-CF", ignoreCase = true) -> "NASA GEOS-CF"
+            trimmed.contains("FMI SILAM", ignoreCase = true) -> "FMI SILAM"
             else -> trimmed.take(20)
         }
     }

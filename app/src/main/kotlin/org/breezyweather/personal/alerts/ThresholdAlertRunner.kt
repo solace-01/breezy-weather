@@ -445,7 +445,7 @@ class ThresholdAlertRunner @Inject constructor(
         return when (val src = sourceManager.getSource(modelId)) {
             is PanahonAtmoService -> src.getActiveModelDisplayName()
             is GoogleMetNetService -> if (src.isUsingKeylessFallback()) {
-                "Open-Meteo 15m (MetNet keyless)"
+                "Open-Meteo 15m"
             } else {
                 "Google MetNet Global"
             }

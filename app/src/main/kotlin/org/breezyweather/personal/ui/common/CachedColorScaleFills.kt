@@ -331,16 +331,37 @@ class GpuColorScaleAreaAndLineFill(
     private val areaBaselineY: Double = 0.0,
 ) : LineCartesianLayer.AreaFill {
 
-    private val lineShaderHolder = CachedColorScaleShaderHolder(lineColors, verticalAxisPosition)
+    private val solidLineColor: Color? = lineColors.values
+        .distinct()
+        .singleOrNull()
+    private val lineShaderHolder: CachedColorScaleShaderHolder? = if (solidLineColor == null) {
+        CachedColorScaleShaderHolder(lineColors, verticalAxisPosition)
+    } else {
+        null
+    }
     private val strokePaint = Paint().apply {
         isAntiAlias = true
         style = PaintingStyle.Stroke
         strokeCap = StrokeCap.Round
         strokeJoin = StrokeJoin.Round
+        if (solidLineColor != null) {
+            color = solidLineColor
+        }
     }
     private var lastAppliedLineShader: Shader? = null
 
-    private val areaShaderHolder: CachedColorScaleShaderHolder? = if (drawAreaFill) {
+    private val solidAreaColor: Color? = if (drawAreaFill) {
+        val resolved = areaColors ?: buildMap(lineColors.size) {
+            val alphaInt = (255f * alphaFactor).roundToInt().coerceIn(0, 255)
+            lineColors.forEach { (stop, color) ->
+                put(stop, Color(ColorUtils.setAlphaComponent(color.toArgb(), alphaInt)))
+            }
+        }
+        resolved.values.distinct().singleOrNull()
+    } else {
+        null
+    }
+    private val areaShaderHolder: CachedColorScaleShaderHolder? = if (drawAreaFill && solidAreaColor == null) {
         val resolvedAreaColors = areaColors ?: buildMap(lineColors.size) {
             val alphaInt = (255f * alphaFactor).roundToInt().coerceIn(0, 255)
             lineColors.forEach { (stop, color) ->
@@ -351,7 +372,12 @@ class GpuColorScaleAreaAndLineFill(
     } else {
         null
     }
-    private val areaPaint = Paint().apply { isAntiAlias = true }
+    private val areaPaint = Paint().apply {
+        isAntiAlias = true
+        if (solidAreaColor != null) {
+            color = solidAreaColor
+        }
+    }
     private val areaPath = Path()
     private var lastAppliedAreaShader: Shader? = null
 
@@ -364,8 +390,7 @@ class GpuColorScaleAreaAndLineFill(
         val bounds = context.layerBounds
         if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) return
 
-        val areaHolder = areaShaderHolder
-        if (areaHolder != null) {
+        if (drawAreaFill) {
             val lineBounds = linePath.getBounds()
             if (!lineBounds.isEmpty) {
                 val yRange = context.ranges.getYRange(this.verticalAxisPosition ?: verticalAxisPosition)
@@ -385,19 +410,25 @@ class GpuColorScaleAreaAndLineFill(
                 areaPath.lineTo(startX, splitY)
                 areaPath.close()
 
-                val areaShader = areaHolder.getOrCreateShader(context)
-                if (lastAppliedAreaShader !== areaShader) {
-                    areaPaint.shader = areaShader
-                    lastAppliedAreaShader = areaShader
+                val areaHolder = areaShaderHolder
+                if (areaHolder != null) {
+                    val areaShader = areaHolder.getOrCreateShader(context)
+                    if (lastAppliedAreaShader !== areaShader) {
+                        areaPaint.shader = areaShader
+                        lastAppliedAreaShader = areaShader
+                    }
                 }
                 context.canvas.drawPath(areaPath, areaPaint)
             }
         }
 
-        val lineShader = lineShaderHolder.getOrCreateShader(context)
-        if (lastAppliedLineShader !== lineShader) {
-            strokePaint.shader = lineShader
-            lastAppliedLineShader = lineShader
+        val lineHolder = lineShaderHolder
+        if (lineHolder != null) {
+            val lineShader = lineHolder.getOrCreateShader(context)
+            if (lastAppliedLineShader !== lineShader) {
+                strokePaint.shader = lineShader
+                lastAppliedLineShader = lineShader
+            }
         }
         val strokeWidthPx = (halfLineThickness * 2f).coerceAtLeast(1f)
         if (strokePaint.strokeWidth != strokeWidthPx) {

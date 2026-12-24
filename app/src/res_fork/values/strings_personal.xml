@@ -272,7 +272,7 @@
 
     <!-- Precipitation Section Source Tags & AQI Consistency -->
     <string name="personal_precip_section_hourly_rain" translatable="false">Hourly rain</string>
-    <string name="personal_source_tag_fallback_open_meteo" translatable="false">Open-Meteo Fallback</string>
+    <string name="personal_source_tag_fallback_open_meteo" translatable="false">Open-Meteo (Fallback)</string>
     <string name="personal_live_aqi_forecast_now_label" translatable="false">Forecast (Now · %1$s)</string>
     <string name="personal_live_aqi_now_header" translatable="false">Now · %1$s</string>
 </resources>

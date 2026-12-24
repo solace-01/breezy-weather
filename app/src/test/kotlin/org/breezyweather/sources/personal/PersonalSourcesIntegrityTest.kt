@@ -29,6 +29,7 @@ import org.breezyweather.personal.fallback.WeatherFallbackStore
 import org.breezyweather.personal.settings.PersonalActionPreference
 import org.breezyweather.personal.settings.PersonalSwitchPreference
 import org.breezyweather.sources.SourceManager
+import org.breezyweather.sources.personal.aqi.FmiSilamGlobalAqiService
 import org.breezyweather.sources.personal.aqi.NasaGeosCfAqiService
 import org.breezyweather.sources.personal.ecmwfaifs.EcmwfAifsService
 import org.breezyweather.sources.personal.googleweather.GoogleMetNetService
@@ -210,8 +211,35 @@ class PersonalSourcesIntegrityTest {
         liveAqiListPref.selectedKey shouldBe "50"
     }
 
+    @Test
+    fun `Compare Models exposes FMI SILAM Global v6_1 and honest keyless fallback labels`() {
+        val personalBundle = createPersonalSources(context)
+        val sourceManager = createSourceManager(context, personalBundle)
+        val repo = org.breezyweather.personal.ui.compare.ModelCompareRepository(context, sourceManager) { 0L }
+
+        val loc = breezyweather.domain.location.model.Location(
+            city = "Sto. Tomas",
+            latitude = 14.11,
+            longitude = 121.14,
+            timeZone = java.util.TimeZone.getTimeZone("Asia/Manila"),
+            countryCode = "PH",
+            forecastSource = "panahon_atmo"
+        )
+        val models = repo.getAvailableModels(loc)
+        val byId = models.associateBy { it.compareId }
+
+        val silam = byId[FmiSilamGlobalAqiService.SOURCE_ID]
+        silam?.displayName shouldBe "FMI SILAM Global v6.1"
+        silam?.supportsAirQuality shouldBe true
+        silam?.isConfigured shouldBe true
+
+        byId[GoogleWeatherNextService.SOURCE_ID]?.displayName shouldBe "Google WeatherNext (AIFS fallback)"
+        byId[GoogleMetNetService.SOURCE_ID]?.displayName shouldBe "MetNet (Open-Meteo 15m)"
+    }
+
     private data class PersonalSourcesBundle(
         val ecmwfAifs: EcmwfAifsService,
+        val fmiSilamGlobal: FmiSilamGlobalAqiService,
         val googleWeatherNext: GoogleWeatherNextService,
         val googleMetNet: GoogleMetNetService,
         val liveAqiConfig: LiveAqiConfigSource,
@@ -222,6 +250,7 @@ class PersonalSourcesIntegrityTest {
     ) {
         val allSources: List<Source> = listOf(
             ecmwfAifs,
+            fmiSilamGlobal,
             googleWeatherNext,
             googleMetNet,
             liveAqiConfig,
@@ -241,6 +270,7 @@ class PersonalSourcesIntegrityTest {
 
         val sharedConfig = GoogleWeatherSharedConfig(ctx)
         val ecmwfAifs = EcmwfAifsService(okHttpClient, retrofitBuilder)
+        val fmiSilamGlobal = FmiSilamGlobalAqiService(okHttpClient)
         val googleWeatherNext = GoogleWeatherNextService(sharedConfig, okHttpClient, retrofitBuilder, ecmwfAifs)
         val googleMetNet = GoogleMetNetService(sharedConfig, okHttpClient, retrofitBuilder)
         val liveAqiConfig = LiveAqiConfigSource(ctx)
@@ -251,6 +281,7 @@ class PersonalSourcesIntegrityTest {
 
         return PersonalSourcesBundle(
             ecmwfAifs = ecmwfAifs,
+            fmiSilamGlobal = fmiSilamGlobal,
             googleWeatherNext = googleWeatherNext,
             googleMetNet = googleMetNet,
             liveAqiConfig = liveAqiConfig,
@@ -266,6 +297,7 @@ class PersonalSourcesIntegrityTest {
         val realByClass = mapOf<Class<*>, Any>(
             Context::class.java to ctx,
             EcmwfAifsService::class.java to bundle.ecmwfAifs,
+            FmiSilamGlobalAqiService::class.java to bundle.fmiSilamGlobal,
             GoogleWeatherNextService::class.java to bundle.googleWeatherNext,
             GoogleMetNetService::class.java to bundle.googleMetNet,
             LiveAqiConfigSource::class.java to bundle.liveAqiConfig,

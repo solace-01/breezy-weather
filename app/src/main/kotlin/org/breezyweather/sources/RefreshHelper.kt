@@ -763,7 +763,8 @@ class RefreshHelper @Inject constructor(
                         )
                     }
                 }
-                freshForecastFetched = sourceCalls[location.forecastSource] != null
+                freshForecastFetched = !sourceCalls[location.forecastSource]?.dailyForecast.isNullOrEmpty() &&
+                    errors.none { it.feature == SourceFeature.FORECAST && it.source == location.forecastSource }
 
                 /*
                  * Make sure we return data from the correct source

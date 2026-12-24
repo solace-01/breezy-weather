@@ -816,8 +816,11 @@ class ThresholdAlertEvaluatorTest {
         val middayMs = manilaEpoch(hour = 12, minute = 0)
         val oddMinuteMs = manilaEpoch(hour = 13, minute = 39)
 
-        // 13:39 rounds cleanly to 2 PM (no ":39" minutes!)
+        // 13:39 rounds cleanly to 2 PM; 21:06 rounds cleanly to 9 PM / 21:00 (never ugly ":06" minutes!)
         ThresholdAlertEvaluator.formatNaturalHour(oddMinuteMs, manilaTz, twelveHour = true) shouldBe "2 PM"
+        val oddEveningMs = manilaEpoch(hour = 21, minute = 6)
+        ThresholdAlertEvaluator.formatNaturalHour(oddEveningMs, manilaTz, twelveHour = true) shouldBe "9 PM"
+        ThresholdAlertEvaluator.formatNaturalHour(oddEveningMs, manilaTz, twelveHour = false) shouldBe "21:00"
         ThresholdAlertEvaluator.formatNaturalHourWindow(
             manilaEpoch(hour = 11, minute = 0),
             manilaEpoch(hour = 14, minute = 0),
@@ -825,6 +828,8 @@ class ThresholdAlertEvaluatorTest {
             twelveHour = true
         ) shouldBe "11 AM – 2 PM"
         ThresholdAlertEvaluator.humanModelName("Open-Meteo 15m (MetNet keyless)") shouldBe "Open-Meteo"
+        ThresholdAlertEvaluator.shortModelLabel("Open-Meteo 15m") shouldBe "Open-Meteo 15m"
+        ThresholdAlertEvaluator.shortModelLabel("FMI SILAM Global v6.1") shouldBe "FMI SILAM"
 
         val input = ThresholdEvaluationInput(
             locationId = "loc1",

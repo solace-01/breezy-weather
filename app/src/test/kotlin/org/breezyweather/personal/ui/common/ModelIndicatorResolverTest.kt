@@ -197,4 +197,30 @@ class ModelIndicatorResolverTest {
         ).shouldBeInstanceOf<ModelIndicatorSpec.SingleModel>()
         feelsSpec.formatDefault() shouldBe "Model: PAGASA PANaHON (Atmo AI)"
     }
+
+    @Test
+    fun `precipitation section tag honestly attributes rain probability to Open-Meteo Fallback`() {
+        ModelIndicatorResolver.resolvePrecipitationSectionTag(
+            isProbabilitySection = false,
+            primarySourceName = "PAGASA PANaHON (Atmo AI)",
+            fallbackMetrics = setOf(FallbackMetric.PRECIPITATION_PROBABILITY),
+            primaryLacksRainProbNatively = true
+        ) shouldBe "PAGASA PANaHON"
+
+        ModelIndicatorResolver.resolvePrecipitationSectionTag(
+            isProbabilitySection = true,
+            primarySourceName = "PAGASA PANaHON (Atmo AI)",
+            fallbackMetrics = setOf(FallbackMetric.PRECIPITATION_PROBABILITY),
+            primaryLacksRainProbNatively = true
+        ) shouldBe "Open-Meteo (Fallback)"
+
+        // Even before a fresh refresh populates fallbackMetrics, direct Atmo AI rain % is still Open-Meteo (Fallback)
+        ModelIndicatorResolver.resolvePrecipitationSectionTag(
+            isProbabilitySection = true,
+            primarySourceName = "PAGASA PANaHON (Atmo AI)",
+            fallbackMetrics = emptySet(),
+            primaryLacksRainProbNatively = true,
+            fallbackEnabled = true
+        ) shouldBe "Open-Meteo (Fallback)"
+    }
 }

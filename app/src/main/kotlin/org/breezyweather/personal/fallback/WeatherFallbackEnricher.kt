@@ -148,7 +148,12 @@ class WeatherFallbackEnricher internal constructor(
             timeZone = location.timeZone
         )
         if (actuallyFilled.isNotEmpty()) {
-            store.recordFallback(location.formattedId, location.forecastSource, actuallyFilled)
+            val effectiveMetrics = if (freshForecastFetched) {
+                actuallyFilled
+            } else {
+                store.getFallbackMetrics(location.formattedId, location.forecastSource) + actuallyFilled
+            }
+            store.recordFallback(location.formattedId, location.forecastSource, effectiveMetrics)
         } else if (freshForecastFetched) {
             store.clearFallback(location.formattedId)
         }

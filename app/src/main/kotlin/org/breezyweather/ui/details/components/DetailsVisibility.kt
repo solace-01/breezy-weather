@@ -78,9 +78,11 @@ import org.breezyweather.domain.weather.model.getRangeDescriptionSummary
 import org.breezyweather.domain.weather.model.getRangeSummary
 // --- PERSONAL FORK HOOKUP ---
 import org.breezyweather.personal.ui.common.ModelIndicatorChip
+import org.breezyweather.personal.ui.common.PrecomputedVisibilityScrubItem
 import org.breezyweather.personal.ui.common.ScrubbedHeaderSlot
 import org.breezyweather.personal.ui.common.rememberChartScrubHolder
 import org.breezyweather.personal.ui.common.rememberIndexedMarkerListener
+import org.breezyweather.personal.ui.common.rememberPrecomputedVisibilitySlots
 // --- END PERSONAL FORK HOOKUP ---
 import org.breezyweather.ui.common.charts.compose.BreezyLineChart
 import org.breezyweather.ui.common.charts.compose.TimeTopAxisItemPlacer
@@ -101,6 +103,7 @@ fun DetailsVisibility(
     defaultValue: Pair<Date, Distance>?,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val mappedValues = remember(hourlyList) {
         buildMap(hourlyList.size) {
             hourlyList.forEach { hourly ->
@@ -110,9 +113,11 @@ fun DetailsVisibility(
         }.toImmutableMap()
     }
     // --- PERSONAL FORK HOOKUP ---
+    val distanceUnit = remember(context) { SettingsManager.getInstance(context).getDistanceUnit(context) }
     val scrubKeys = remember(mappedValues) { mappedValues.keys.toList() }
     val scrubHolder = rememberChartScrubHolder(scrubKeys)
     val markerVisibilityListener = rememberIndexedMarkerListener(scrubKeys, scrubHolder)
+    val precomputedSlots = rememberPrecomputedVisibilitySlots(location, scrubKeys, mappedValues, distanceUnit)
     // --- END PERSONAL FORK HOOKUP ---
 
     LazyColumn(
@@ -130,10 +135,12 @@ fun DetailsVisibility(
         item {
             // --- PERSONAL FORK HOOKUP ---
             ScrubbedHeaderSlot(scrubHolder) { idx ->
-                val activeVis = scrubKeys.getOrNull(idx)?.let { ts ->
-                    mappedValues[ts]?.let { Date(ts) to it }
+                val precomputed = precomputedSlots.getOrNull(idx)
+                if (precomputed != null) {
+                    PrecomputedVisibilityScrubItem(precomputed)
+                } else {
+                    VisibilityHeader(location, daily, null, defaultValue)
                 }
-                VisibilityHeader(location, daily, activeVis, defaultValue)
             }
             // --- END PERSONAL FORK HOOKUP ---
         }
@@ -290,24 +297,24 @@ private fun VisibilityChart(
 ) {
     val context = LocalContext.current
 
-    val distanceUnit = SettingsManager.getInstance(context).getDistanceUnit(context)
-    val maxY = remember(mappedValues) {
+    val distanceUnit = remember(context) { SettingsManager.getInstance(context).getDistanceUnit(context) }
+    val maxY = remember(mappedValues, distanceUnit) {
         max(
             // This value makes it, once rounded, a minimum of 75000 ft
             22850.0, // TODO: Make this a const
             mappedValues.values.maxOf { it.inMeters }
         ).meters.toDouble(distanceUnit)
     }
-    val step = remember(mappedValues) {
+    val step = remember(mappedValues, distanceUnit) {
         distanceUnit.chartStep(maxY)
     }
-    val maxYRounded = remember(mappedValues) {
+    val maxYRounded = remember(mappedValues, step) {
         maxY.roundUpToNearestMultiplier(step)
     }
 
     val modelProducer = remember { CartesianChartModelProducer() }
 
-    LaunchedEffect(mappedValues) {
+    LaunchedEffect(mappedValues, distanceUnit) {
         modelProducer.runTransaction {
             lineModel {
                 series(
@@ -329,7 +336,7 @@ private fun VisibilityChart(
         endAxisValueFormatter = remember(distanceUnit) {
             { _, value, _ -> value.toDistance(distanceUnit).formatMeasure(context) }
         },
-        colors = remember {
+        colors = remember(distanceUnit) {
             persistentListOf(
                 persistentMapOf(
                     20000.meters.toDouble(distanceUnit).toFloat() to Color(119, 141, 120),
@@ -349,7 +356,7 @@ private fun VisibilityChart(
                 mappedValues.getOrElse(value.toLong()) { null }?.formatValue(context) ?: "-"
             }
         },
-        endAxisItemPlacer = remember { VerticalAxis.ItemPlacer.step({ step }) },
+        endAxisItemPlacer = remember(step) { VerticalAxis.ItemPlacer.step({ step }) },
         markerVisibilityListener = markerVisibilityListener
     )
 }
